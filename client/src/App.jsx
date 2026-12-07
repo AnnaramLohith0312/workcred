@@ -13,6 +13,8 @@ import {
 } from 'react-router-dom'
 import Dashboard from './pages/worker/Dashboard'
 import ProfessionalProfile from './pages/worker/ProfessionalProfile'
+import ActionNeeded from './pages/worker/ActionNeeded'
+import WorkcredPass from './pages/worker/WorkcredPass'
 
 // ============================================
 // CONFIGURATION & LOCAL STORAGE
@@ -2738,7 +2740,9 @@ function AppRoutes() {
       <Route path="/worker/review" element={<ReviewApplicationPage />} />
       <Route path="/worker/dashboard" element={<Dashboard />} />
       <Route path="/worker/account/profile" element={<ProfessionalProfile />} />
+      <Route path="/worker/action-needed" element={<ActionNeeded />} />
       <Route path="*" element={<Navigate to="/" replace />} />
+      <Route path="/worker/pass" element={<WorkcredPass />} />
     </Routes>
   )
 }

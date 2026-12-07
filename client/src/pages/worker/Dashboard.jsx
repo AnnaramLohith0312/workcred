@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react'
 import {
   ShieldCheck,
+  AlertTriangle,
   Home,
   UserRound,
   BadgeCheck,
@@ -336,6 +337,38 @@ function WorkerDashboard() {
 
           {/* Left column */}
           <div className="flex flex-col gap-5 lg:col-span-7">
+            
+{/* Action Needed Alert */}
+{applicationStatus === 'ACTION_NEEDED' && (
+  <section className="rounded-xl border border-[#F0D9A6] bg-[#FFF4D6] p-5">
+    <div className="flex items-start gap-3">
+      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-white text-[#B7791F]">
+        <AlertTriangle size={22} />
+      </div>
+
+      <div className="flex min-w-0 flex-1 flex-col gap-2">
+        <div>
+          <h2 className="text-base font-bold text-[#765B2D]">
+            Action Required
+          </h2>
+
+          <p className="mt-1 text-sm leading-6 text-[#425653]">
+            Your application requires an additional document or correction.
+            Please review the requested action.
+          </p>
+        </div>
+
+        <Link
+          to="/worker/action-needed"
+          className="inline-flex min-h-10 items-center justify-center gap-2 self-start rounded-lg bg-[#176B63] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[#123B3A]"
+        >
+          View Correction Request
+          <ArrowRight size={16} />
+        </Link>
+      </div>
+    </div>
+  </section>
+)}
 
             {/* Application status */}
             <DashboardCard title="Application Overview">

@@ -6,6 +6,7 @@ import cookieParser from 'cookie-parser'
 
 import workerRoutes from './routes/worker.routes.js'
 import authRoutes from './routes/auth.routes.js'
+import publicPassRoutes from './routes/publicPass.routes.js'
 
 import errorMiddleware from './middleware/error.middleware.js'
 
@@ -37,6 +38,8 @@ app.use('/api/auth', authRoutes)
 
 // Worker routes
 app.use('/api/workers', workerRoutes)
+// Public WORKCRED Pass verification routes
+app.use('/api/public/passes', publicPassRoutes)
 
 // Centralized error handling
 app.use(errorMiddleware)
