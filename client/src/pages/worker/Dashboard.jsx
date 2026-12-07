@@ -1,0 +1,592 @@
+
+import { useEffect, useState } from 'react'
+import {
+  ShieldCheck,
+  Home,
+  UserRound,
+  BadgeCheck,
+  ScanEye,
+  MapPin,
+  BriefcaseBusiness,
+  Clock3,
+  ArrowRight,
+} from 'lucide-react'
+
+import { Link, useNavigate } from 'react-router-dom'
+import api from '../../lib/api'
+
+// Session storage key used after successful worker registration.
+const WORKER_ACCESS_TOKEN_KEY = 'workcred_access_token'
+
+// Reusable application status badge.
+function StatusBadge({ status }) {
+  const styles = {
+    IN_REVIEW: 'bg-amber-100 text-amber-800',
+    ACTION_NEEDED: 'bg-amber-100 text-amber-800',
+    APPROVED: 'bg-green-100 text-green-800',
+    REJECTED: 'bg-red-100 text-red-800',
+    DRAFT: 'bg-gray-100 text-gray-700',
+    SUBMITTED: 'bg-blue-100 text-blue-800',
+    AUTO_CHECKED: 'bg-blue-100 text-blue-800',
+    ESCALATED: 'bg-purple-100 text-purple-800',
+  }
+
+  return (
+    <span
+      className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold ${
+        styles[status] || 'bg-gray-100 text-gray-700'
+      }`}
+    >
+      {status ? status.replaceAll('_', ' ') : 'Not available'}
+    </span>
+  )
+}
+
+// Reusable dashboard card.
+function DashboardCard({ title, children }) {
+  return (
+    <article className="flex flex-col gap-3 rounded-xl border border-[#E1E9E6] bg-white p-5">
+      <h2 className="text-base font-semibold text-[#172B2A]">
+        {title}
+      </h2>
+
+      {children}
+    </article>
+  )
+}
+
+function WorkerDashboard() {
+  const navigate = useNavigate()
+
+  // Worker information fetched from the backend.
+  const [worker, setWorker] = useState(null)
+
+  // Timeline will remain empty until a real backend event system exists.
+  const [timeline] = useState([])
+
+  // Loading and error states.
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+
+  // Fetch the authenticated worker's profile.
+  useEffect(() => {
+    let isMounted = true
+
+    async function loadWorkerProfile() {
+      const token = sessionStorage.getItem(WORKER_ACCESS_TOKEN_KEY)
+
+      // No worker access token means the user must authenticate.
+      if (!token) {
+        navigate('/worker/auth', { replace: true })
+        return
+      }
+
+      try {
+        setLoading(true)
+        setError('')
+
+        const response = await api.get('/workers/me', {
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        })
+
+        if (!response.data?.data) {
+          throw new Error(
+            'Worker profile was not returned by the server.'
+          )
+        }
+
+        if (isMounted) {
+          setWorker(response.data.data)
+        }
+      } catch (requestError) {
+        // Invalid or expired access token.
+        if (requestError.response?.status === 401) {
+          sessionStorage.removeItem(WORKER_ACCESS_TOKEN_KEY)
+
+          if (isMounted) {
+            navigate('/worker/auth', { replace: true })
+          }
+
+          return
+        }
+
+        // Display other API or server errors.
+        if (isMounted) {
+          setError(
+            requestError.response?.data?.message ||
+              requestError.message ||
+              'Unable to load your WORKCRED profile. Please try again.'
+          )
+        }
+      } finally {
+        if (isMounted) {
+          setLoading(false)
+        }
+      }
+    }
+
+    loadWorkerProfile()
+
+    return () => {
+      isMounted = false
+    }
+  }, [navigate])
+
+  // Extract worker information from the API response.
+  const fullName = worker?.fullName || 'Welcome to WORKCRED'
+  const trade = worker?.primaryTrade || 'Trade not available'
+  const locality = worker?.workingLocality || 'Location not available'
+
+  const applicationId = worker?.applicationId
+  const applicationStatus = worker?.applicationStatus
+  const verificationTier = worker?.verificationTier
+  const passStatus = worker?.passStatus
+
+  // Application status descriptions.
+  const statusDescriptions = {
+    DRAFT:
+      'Your application is saved as a draft. Complete the required steps before submitting it.',
+
+    SUBMITTED:
+      'Your application has been submitted and is awaiting the next processing step.',
+
+    AUTO_CHECKED:
+      'Initial automated checks have been recorded. Further review may still be required.',
+
+    IN_REVIEW:
+      'Your application is currently being reviewed by the WORKCRED operations team.',
+
+    ACTION_NEEDED:
+      'Additional information or a correction is required. Please review the requested action.',
+
+    APPROVED:
+      'Your application has been approved. Check your Pass status separately.',
+
+    REJECTED:
+      'Your application was not approved. Review the available explanation or contact support.',
+
+    ESCALATED:
+      'Your application has been escalated for additional review.',
+  }
+
+  const applicationDescription =
+    statusDescriptions[applicationStatus] ||
+    'Your application information will appear here once your account is connected.'
+
+  // Verification tier labels.
+  const tierLabels = {
+    TIER_0: 'Tier 0 — Registered Profile',
+    TIER_1: 'Tier 1 — ID & Document Verified',
+    TIER_2: 'Tier 2 — Verified Pro',
+    TIER_3: 'Tier 3 — High-Trust Cleared',
+  }
+
+  // Pass status descriptions.
+  const passDescriptions = {
+    NOT_ISSUED: 'A WORKCRED Pass has not been issued.',
+
+    ACTIVE:
+      'Your Pass is active. Access and sharing depend on its current validity.',
+
+    EXPIRED: 'Your previously issued Pass has expired.',
+
+    SUSPENDED: 'Your Pass is currently suspended.',
+
+    REVOKED: 'Your Pass has been revoked.',
+  }
+
+  // Loading screen.
+  if (loading) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-[#F4F7F6] p-6">
+        <div className="text-center">
+          <div className="mx-auto h-10 w-10 animate-spin rounded-full border-4 border-[#D5E6E1] border-t-[#176B63]" />
+
+          <p className="mt-4 text-sm font-medium text-[#425653]">
+            Loading your WORKCRED dashboard...
+          </p>
+        </div>
+      </main>
+    )
+  }
+
+  // Error screen.
+  if (error) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-[#F4F7F6] p-6">
+        <div className="w-full max-w-md rounded-xl border border-[#E1E9E6] bg-white p-6 text-center">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-red-50 text-red-600">
+            <ShieldCheck size={25} />
+          </div>
+
+          <h1 className="mt-4 text-xl font-bold text-[#172B2A]">
+            Unable to load dashboard
+          </h1>
+
+          <p className="mt-2 text-sm leading-6 text-[#687B77]">
+            {error}
+          </p>
+
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="mt-5 rounded-lg bg-[#176B63] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#123B3A]"
+          >
+            Try Again
+          </button>
+
+          <button
+            type="button"
+            onClick={() => navigate('/worker/auth')}
+            className="ml-2 mt-5 rounded-lg border border-[#D5E1DD] px-5 py-2.5 text-sm font-semibold text-[#425653] hover:bg-[#F4F7F6]"
+          >
+            Back to Login
+          </button>
+        </div>
+      </main>
+    )
+  }
+
+  // Dashboard UI.
+  return (
+    <div className="min-h-screen bg-[#F4F7F6] pb-24 font-sans text-[#172B2A] md:pb-8">
+
+      {/* Header */}
+      <header className="sticky top-0 z-20 border-b border-[#E1E9E6] bg-white px-5 py-3">
+        <div className="mx-auto flex max-w-5xl items-center justify-between gap-4">
+
+          <Link to="/worker/dashboard" className="flex items-center gap-2">
+            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#123B3A] text-white">
+              <ShieldCheck size={21} />
+            </div>
+
+            <span className="text-lg font-bold tracking-tight text-[#123B3A]">
+              WORKCRED
+            </span>
+          </Link>
+
+          {/* Desktop navigation */}
+          <nav className="hidden items-center gap-2 md:flex">
+            <Link
+              to="/worker/dashboard"
+              className="rounded-lg bg-[#E5F3F0] px-3 py-2 text-sm font-semibold text-[#123B3A]"
+            >
+              Home
+            </Link>
+
+            <Link
+              to="/worker/account/profile"
+              className="rounded-lg px-3 py-2 text-sm text-[#425653] hover:bg-[#F4F7F6]"
+            >
+              Profile
+            </Link>
+
+            <Link
+              to="/worker/pass"
+              className="rounded-lg px-3 py-2 text-sm text-[#425653] hover:bg-[#F4F7F6]"
+            >
+              Pass
+            </Link>
+
+            <Link
+              to="/verify"
+              className="rounded-lg px-3 py-2 text-sm text-[#425653] hover:bg-[#F4F7F6]"
+            >
+              Public Verify
+            </Link>
+          </nav>
+
+          <span className="rounded-full bg-[#FFF4D6] px-3 py-1 text-xs font-semibold text-[#765B2D]">
+            Account Dashboard
+          </span>
+
+        </div>
+      </header>
+
+      {/* Main content */}
+      <main className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-5 py-8">
+
+        {/* Greeting */}
+        <section className="flex flex-col gap-2">
+
+          <h1 className="text-2xl font-bold tracking-tight text-[#172B2A] md:text-3xl">
+            Namaste, {fullName}
+          </h1>
+
+          <div className="flex flex-wrap items-center gap-3 text-sm text-[#687B77]">
+
+            <span className="flex items-center gap-1.5">
+              <BriefcaseBusiness size={15} />
+              {trade}
+            </span>
+
+            <span className="flex items-center gap-1.5">
+              <MapPin size={15} />
+              {locality}
+            </span>
+
+          </div>
+
+        </section>
+
+        {/* Dashboard grid */}
+        <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
+
+          {/* Left column */}
+          <div className="flex flex-col gap-5 lg:col-span-7">
+
+            {/* Application status */}
+            <DashboardCard title="Application Overview">
+
+              <div className="flex flex-wrap items-start justify-between gap-3">
+
+                <div>
+                  <p className="text-xs text-[#687B77]">
+                    Application Reference
+                  </p>
+
+                  <p className="mt-1 font-semibold">
+                    {applicationId || 'Not available'}
+                  </p>
+                </div>
+
+                <StatusBadge status={applicationStatus} />
+
+              </div>
+
+              <p className="text-sm leading-6 text-[#425653]">
+                {applicationDescription}
+              </p>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E1E9E6] pt-4">
+
+                <span className="text-xs text-[#687B77]">
+                  Profile completion and verification are separate.
+                </span>
+
+                <Link
+                  to="/worker/review"
+                  className="inline-flex items-center gap-2 rounded-lg bg-[#176B63] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#123B3A]"
+                >
+                  View application
+                  <ArrowRight size={16} />
+                </Link>
+
+              </div>
+
+            </DashboardCard>
+
+            {/* Timeline */}
+            <DashboardCard title="Application & Verification Timeline">
+
+              {timeline.length > 0 ? (
+
+                <ol className="flex flex-col gap-4">
+
+                  {timeline.map((item, index) => (
+                    <li
+                      key={item.id || index}
+                      className="flex gap-3"
+                    >
+
+                      <div className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full bg-[#176B63]" />
+
+                      <div className="min-w-0">
+
+                        <p className="text-sm font-semibold text-[#172B2A]">
+                          {item.action}
+                        </p>
+
+                        <p className="mt-1 text-sm leading-5 text-[#687B77]">
+                          {item.detail}
+                        </p>
+
+                        {item.timestamp && (
+                          <p className="mt-1 text-xs text-[#687B77]">
+                            {item.timestamp}
+                          </p>
+                        )}
+
+                      </div>
+
+                    </li>
+                  ))}
+
+                </ol>
+
+              ) : (
+
+                <div className="flex flex-col items-center gap-2 py-6 text-center">
+
+                  <Clock3 size={25} className="text-[#687B77]" />
+
+                  <p className="text-sm font-medium">
+                    No timeline events available
+                  </p>
+
+                  <p className="text-xs text-[#687B77]">
+                    Application updates will appear here when recorded.
+                  </p>
+
+                </div>
+
+              )}
+
+            </DashboardCard>
+
+          </div>
+
+          {/* Right column */}
+          <div className="flex flex-col gap-5 lg:col-span-5">
+
+            {/* Verification tier */}
+            <DashboardCard title="Verification Tier">
+
+              <div className="flex items-center gap-3">
+
+                <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[#E5F3F0] text-[#176B63]">
+                  <ShieldCheck size={22} />
+                </div>
+
+                <div>
+                  <p className="text-sm font-semibold">
+                    {tierLabels[verificationTier] || 'Not available'}
+                  </p>
+
+                  <p className="mt-1 text-xs text-[#687B77]">
+                    Verification progress
+                  </p>
+                </div>
+
+              </div>
+
+              <p className="text-sm leading-6 text-[#425653]">
+                Verification status reflects checks actually completed and recorded by authorised reviewers.
+              </p>
+
+            </DashboardCard>
+
+            {/* WORKCRED Pass */}
+            <DashboardCard title="WORKCRED Pass">
+
+              <div className="flex items-center gap-3">
+
+                <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[#E5F3F0] text-[#176B63]">
+                  <BadgeCheck size={22} />
+                </div>
+
+                <div>
+                  <p className="text-sm font-semibold">
+                    {passStatus || 'Not available'}
+                  </p>
+
+                  <p className="mt-1 text-xs text-[#687B77]">
+                    Pass issuance status
+                  </p>
+                </div>
+
+              </div>
+
+              <p className="text-sm leading-6 text-[#425653]">
+                {passDescriptions[passStatus] ||
+                  'Pass information will appear when the account data is loaded.'}
+              </p>
+
+              <Link
+                to="/worker/pass"
+                className="inline-flex items-center gap-2 self-start text-sm font-semibold text-[#176B63]"
+              >
+                View Pass details
+                <ArrowRight size={16} />
+              </Link>
+
+            </DashboardCard>
+
+            {/* Profile shortcut */}
+            <DashboardCard title="Professional Profile">
+
+              <div className="flex items-center gap-3">
+
+                <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[#E5F3F0] text-[#176B63]">
+                  <UserRound size={21} />
+                </div>
+
+                <div>
+                  <p className="text-sm font-semibold">
+                    Skills & experience
+                  </p>
+
+                  <p className="mt-1 text-xs text-[#687B77]">
+                    Manage your professional information.
+                  </p>
+                </div>
+
+              </div>
+
+              <Link
+                to="/worker/account/profile"
+                className="inline-flex items-center gap-2 self-start text-sm font-semibold text-[#176B63]"
+              >
+                View profile
+                <ArrowRight size={16} />
+              </Link>
+
+            </DashboardCard>
+
+          </div>
+
+        </div>
+
+      </main>
+
+      {/* Mobile bottom navigation */}
+      <nav
+        aria-label="Worker navigation"
+        className="fixed inset-x-0 bottom-0 z-20 border-t border-[#E1E9E6] bg-white md:hidden"
+      >
+
+        <div className="mx-auto grid max-w-md grid-cols-4">
+
+          <Link
+            to="/worker/dashboard"
+            className="flex flex-col items-center gap-1 py-3 text-[#176B63]"
+          >
+            <Home size={20} />
+            <span className="text-xs font-semibold">Home</span>
+          </Link>
+
+          <Link
+            to="/worker/account/profile"
+            className="flex flex-col items-center gap-1 py-3 text-[#687B77]"
+          >
+            <UserRound size={20} />
+            <span className="text-xs">Profile</span>
+          </Link>
+
+          <Link
+            to="/worker/pass"
+            className="flex flex-col items-center gap-1 py-3 text-[#687B77]"
+          >
+            <BadgeCheck size={20} />
+            <span className="text-xs">Pass</span>
+          </Link>
+
+          <Link
+            to="/verify"
+            className="flex flex-col items-center gap-1 py-3 text-[#687B77]"
+          >
+            <ScanEye size={20} />
+            <span className="text-xs">Verify</span>
+          </Link>
+
+        </div>
+
+      </nav>
+
+    </div>
+  )
+}
+
+export default WorkerDashboard
