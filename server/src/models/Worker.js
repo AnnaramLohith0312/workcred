@@ -213,6 +213,14 @@ const workerSchema = new mongoose.Schema(
       },
     ],
 
+    skillIds: [
+      {
+        type: String,
+        trim: true,
+        uppercase: true,
+      },
+    ],
+
     // Experience
     yearsOfExperience: {
       type: Number,
@@ -323,6 +331,22 @@ const workerSchema = new mongoose.Schema(
     timestamps: true,
   }
 )
+
+// ============================================
+// DATABASE INDEXES
+// ============================================
+
+workerSchema.index({
+  applicationStatus: 1,
+  applicationSubmittedAt: 1,
+  createdAt: 1,
+})
+
+workerSchema.index({
+  applicationStatus: 1,
+  verificationTier: 1,
+  primaryTrade: 1,
+})
 
 // ============================================
 // WORKER MODEL

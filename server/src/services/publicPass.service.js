@@ -1,5 +1,5 @@
-
 import Worker from '../models/Worker.js'
+import Pass from '../models/Pass.js'
 
 // Publicly permitted credential statuses.
 const PUBLIC_PASS_STATUSES = [
@@ -19,22 +19,28 @@ const createNotFoundError = () => {
 
 const getPublicPassById = async (passId) => {
   // Find only the fields needed for public verification.
-  // Never retrieve or return the complete Worker document.
-  const worker = await Worker.findOne({ passId })
-    .select([
-      'fullName',
-      'primaryTrade',
-      'skills',
-      'yearsOfExperience',
-      'verificationTier',
-      'passStatus',
-      'applicationStatus',
-      'consent.selectiveDisclosurePass',
-    ].join(' '))
-    .lean()
+  // Never retrieve or return database IDs, addresses, or contact details.
+  const [worker, passRecord] = await Promise.all([
+    Worker.findOne({ passId })
+      .select([
+        '-_id',
+        'fullName',
+        'primaryTrade',
+        'skills',
+        'yearsOfExperience',
+        'verificationTier',
+        'passStatus',
+        'applicationStatus',
+        'consent.selectiveDisclosurePass',
+      ].join(' '))
+      .lean(),
+    Pass.findOne({ passId })
+      .select('-_id passId status issuedAt expiresAt verificationTierAtIssuance')
+      .lean(),
+  ])
 
   // Unknown Pass IDs and non-public credentials receive
-  // the same response to avoid exposing private records.
+  // the same 404 response to prevent identifier enumeration.
   if (!worker) {
     throw createNotFoundError()
   }
@@ -43,34 +49,36 @@ const getPublicPassById = async (passId) => {
     throw createNotFoundError()
   }
 
-  if (!PUBLIC_PASS_STATUSES.includes(worker.passStatus)) {
+  let effectiveStatus = passRecord?.status || worker.passStatus
+
+  if (!PUBLIC_PASS_STATUSES.includes(effectiveStatus)) {
     throw createNotFoundError()
   }
 
-  // A publicly verifiable credential must belong to
-  // an approved worker application.
   if (worker.applicationStatus !== 'APPROVED') {
-    const error = new Error(
-      'The Pass record is not eligible for public verification'
-    )
-    error.statusCode = 409
-    throw error
+    throw createNotFoundError()
   }
 
-  const showProfile = [
-    'ACTIVE',
-    'EXPIRED',
-  ].includes(worker.passStatus)
+  // Enforce expiry timestamp even if status field has not been swept yet.
+  if (
+    effectiveStatus === 'ACTIVE' &&
+    passRecord?.expiresAt &&
+    new Date(passRecord.expiresAt).getTime() <= Date.now()
+  ) {
+    effectiveStatus = 'EXPIRED'
+  }
 
-  // Construct an explicit public response.
-  // Do not spread the database document here.
+  const showProfile = ['ACTIVE', 'EXPIRED'].includes(effectiveStatus)
+
   const result = {
     passId,
-    status: worker.passStatus,
+    status: effectiveStatus,
     checkedAt: new Date().toISOString(),
   }
 
   if (showProfile) {
+    result.issuedAt = passRecord?.issuedAt || null
+    result.expiresAt = passRecord?.expiresAt || null
     result.profile = {
       fullName: worker.fullName,
       primaryTrade: worker.primaryTrade || null,
@@ -85,7 +93,8 @@ const getPublicPassById = async (passId) => {
         Number.isFinite(worker.yearsOfExperience)
           ? worker.yearsOfExperience
           : null,
-      verificationTier: worker.verificationTier,
+      verificationTier:
+        passRecord?.verificationTierAtIssuance || worker.verificationTier,
     }
   }
 

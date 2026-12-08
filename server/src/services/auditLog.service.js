@@ -91,18 +91,37 @@ const recordAuditEvent = async ({
   outcome = 'SUCCESS',
   metadata = {},
   req = null,
+  session = null,
 }) => {
-  // Validate the trusted administrator identity.
-  if (
-    !actor ||
-    !actor.id ||
-    !mongoose.isValidObjectId(actor.id)
-  ) {
-    throw new Error('A valid authenticated Admin identity is required for audit logging')
-  }
+  const isNonAdminActor = [
+    'WORKER',
+    'ATTESTOR',
+    'AGENCY_USER',
+    'VERIFIER_USER',
+    'SYSTEM',
+  ].includes(actor?.role)
 
-  if (!actor.name || !actor.email || !actor.role) {
-    throw new Error('Complete Admin identity is required for audit logging')
+  // Validate the trusted actor identity.
+  if (isNonAdminActor) {
+    if (!actor?.name) {
+      throw new Error('Actor name is required for audit logging')
+    }
+  } else {
+    if (
+      !actor ||
+      !actor.id ||
+      !mongoose.isValidObjectId(actor.id)
+    ) {
+      throw new Error(
+        'A valid authenticated Admin identity is required for audit logging'
+      )
+    }
+
+    if (!actor.name || !actor.email || !actor.role) {
+      throw new Error(
+        'Complete Admin identity is required for audit logging'
+      )
+    }
   }
 
   // Only plain object metadata is accepted.
@@ -122,28 +141,48 @@ const recordAuditEvent = async ({
     ? String(req.get('user-agent')).slice(0, 500)
     : null
 
-  const auditLog = await AuditLog.create({
+  // Prepare the audit record.
+  const auditPayload = {
     actor: {
-      adminId: actor.id,
+      adminId: isNonAdminActor ? null : new mongoose.Types.ObjectId(actor.id),
       name: actor.name,
-      email: actor.email,
+      email: isNonAdminActor ? (actor.email || null) : actor.email,
       role: actor.role,
     },
 
     action,
     targetType,
-    targetId,
+    targetId: targetId ? String(targetId) : null,
     targetReference,
     summary,
     outcome,
     metadata: safeMetadata,
     ipAddress,
     userAgent,
-  })
+  }
+
+  // Transaction-aware audit logging:
+  // If a MongoDB session is supplied, the audit event is saved
+  // inside the same transaction as the related business operation.
+  //
+  // This ensures that an application decision and its audit event
+  // either both succeed or both roll back.
+
+  let auditLog
+
+  if (session) {
+    const createdLogs = await AuditLog.create(
+      [auditPayload],
+      { session }
+    )
+
+    auditLog = createdLogs[0]
+  } else {
+    auditLog = await AuditLog.create(auditPayload)
+  }
 
   return auditLog
 }
-
 
 // ============================================
 // AUDIT LOG RETRIEVAL
@@ -185,7 +224,8 @@ const getAuditLogs = async (filters = {}) => {
       throw error
     }
 
-    query['actor.adminId'] = new mongoose.Types.ObjectId(actorId)
+    query['actor.adminId'] =
+      new mongoose.Types.ObjectId(actorId)
   }
 
   // Filter by application or target reference.

@@ -40,9 +40,112 @@ const compareOtp = (submittedOtp, storedHash) => {
   return timingSafeEqual(submittedHash, originalHash)
 }
 
-// Mask the mobile number in development logs.
+// Mask the mobile number in logs and safe responses.
 const maskMobileNumber = (mobileNumber) => {
   return `${mobileNumber.slice(0, 3)}******${mobileNumber.slice(-2)}`
+}
+
+// Deliver OTP through a configured real provider (or dev console in non-production).
+const deliverOtpMessage = async ({
+  mobileNumber,
+  otp,
+  purpose,
+  contextLabel = 'WORKCRED verification',
+  expiresInMinutes = OTP_EXPIRY_MINUTES,
+}) => {
+  const provider = (process.env.OTP_DELIVERY_PROVIDER || '').toUpperCase().trim()
+
+  if (provider === 'TWILIO') {
+    const accountSid = process.env.TWILIO_ACCOUNT_SID
+    const authToken = process.env.TWILIO_AUTH_TOKEN
+    const fromNumber = process.env.TWILIO_FROM_NUMBER
+
+    if (!accountSid || !authToken || !fromNumber) {
+      const error = new Error('Twilio OTP delivery provider is not fully configured')
+      error.statusCode = 503
+      throw error
+    }
+
+    const body = new URLSearchParams({
+      To: mobileNumber,
+      From: fromNumber,
+      Body: `WORKCRED OTP for ${contextLabel}: ${otp}. Valid for ${expiresInMinutes} minutes. Do not share unless attesting this work.`,
+    })
+
+    const authHeader = Buffer.from(`${accountSid}:${authToken}`).toString('base64')
+    const response = await fetch(
+      `https://api.twilio.com/2010-04-01/Accounts/${accountSid}/Messages.json`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Basic ${authHeader}`,
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: body.toString(),
+      }
+    )
+
+    if (!response.ok) {
+      const error = new Error('Failed to deliver OTP via configured SMS provider')
+      error.statusCode = 502
+      throw error
+    }
+
+    return 'TWILIO'
+  }
+
+  if (provider === 'WEBHOOK') {
+    const webhookUrl = process.env.OTP_WEBHOOK_URL
+    if (!webhookUrl) {
+      const error = new Error('Webhook OTP delivery provider is not configured')
+      error.statusCode = 503
+      throw error
+    }
+
+    const headers = { 'Content-Type': 'application/json' }
+    if (process.env.OTP_WEBHOOK_SECRET) {
+      headers.Authorization = `Bearer ${process.env.OTP_WEBHOOK_SECRET}`
+    }
+
+    const response = await fetch(webhookUrl, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        mobileNumber,
+        otp,
+        purpose,
+        contextLabel,
+        expiresInMinutes,
+      }),
+    })
+
+    if (!response.ok) {
+      const error = new Error('Failed to deliver OTP via configured webhook provider')
+      error.statusCode = 502
+      throw error
+    }
+
+    return 'WEBHOOK'
+  }
+
+  if (
+    process.env.NODE_ENV === 'production' ||
+    process.env.OTP_REQUIRE_CONFIGURED_PROVIDER === 'true'
+  ) {
+    const error = new Error('OTP delivery provider is not configured')
+    error.statusCode = 503
+    throw error
+  }
+
+  // Development-only delivery. Never use this in production.
+  console.log('-----------------------------------')
+  console.log(`WORKCRED DEVELOPMENT OTP (${purpose})`)
+  console.log(`Mobile: ${maskMobileNumber(mobileNumber)}`)
+  console.log(`OTP: ${otp}`)
+  console.log(`Expires in: ${expiresInMinutes}m`)
+  console.log('-----------------------------------')
+
+  return 'DEV_CONSOLE'
 }
 
 // Send OTP (development terminal delivery for now).
@@ -174,4 +277,11 @@ const verifyOtp = async (mobileNumber, submittedOtp) => {
   }
 }
 
-export { sendOtp, verifyOtp }
+export {
+  hashOtp,
+  compareOtp,
+  maskMobileNumber,
+  deliverOtpMessage,
+  sendOtp,
+  verifyOtp,
+}

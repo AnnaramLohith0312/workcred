@@ -1,5 +1,5 @@
 
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   ArrowLeft,
   ArrowRight,
@@ -7,14 +7,17 @@ import {
   CalendarDays,
   CheckCircle2,
   Clock3,
+  Copy,
   ExternalLink,
   Lock,
+  Printer,
   ShieldAlert,
   ShieldCheck,
   XCircle,
 } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import api from '../../lib/api'
+import { generateQrMatrix } from '../../lib/qr'
 
 const ACCESS_TOKEN_KEY = 'workcred_access_token'
 
@@ -61,33 +64,82 @@ function StatusBadge({ status }) {
   )
 }
 
+function formatPassDate(value) {
+  if (!value) return 'Not available'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return 'Not available'
+  return date.toLocaleDateString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  })
+}
+
+function QrCodeSvg({ value }) {
+  const matrix = useMemo(() => generateQrMatrix(value), [value])
+  const size = matrix.length
+
+  return (
+    <svg
+      viewBox={`0 0 ${size + 4} ${size + 4}`}
+      className="h-40 w-40 rounded-lg border border-[#D7E9E5] bg-white p-1"
+      role="img"
+      aria-label="WORKCRED Pass verification QR code"
+    >
+      <rect width={size + 4} height={size + 4} fill="#ffffff" />
+      {matrix.map((row, r) =>
+        row.map((cell, c) =>
+          cell ? (
+            <rect
+              key={`${r}-${c}`}
+              x={c + 2}
+              y={r + 2}
+              width={1}
+              height={1}
+              fill="#123B3A"
+            />
+          ) : null
+        )
+      )}
+    </svg>
+  )
+}
+
 function WorkcredPass() {
+  const navigate = useNavigate()
   const [worker, setWorker] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [copied, setCopied] = useState(false)
 
   useEffect(() => {
-    async function fetchWorker() {
+    async function fetchWorkerPass() {
       const token = sessionStorage.getItem(ACCESS_TOKEN_KEY)
 
       if (!token) {
-        setError('Your worker session could not be found. Please log in again.')
-        setLoading(false)
+        navigate('/worker/auth', { replace: true })
         return
       }
 
       try {
-        const response = await api.get('/workers/me', {
+        const response = await api.get('/workers/me/pass', {
           headers: {
             Authorization: `Bearer ${token}`,
           },
         })
 
-        const workerData =
-          response.data?.worker || response.data?.data || response.data
+        const passData = response.data?.data
+        if (!passData) {
+          throw new Error('Pass wallet data was not returned.')
+        }
 
-        setWorker(workerData)
+        setWorker(passData)
       } catch (err) {
+        if (err.response?.status === 401) {
+          sessionStorage.removeItem(ACCESS_TOKEN_KEY)
+          navigate('/worker/auth', { replace: true })
+          return
+        }
         setError(
           err.response?.data?.message ||
           'Unable to load your WORKCRED Pass information.'
@@ -97,8 +149,8 @@ function WorkcredPass() {
       }
     }
 
-    fetchWorker()
-  }, [])
+    fetchWorkerPass()
+  }, [navigate])
 
   if (loading) {
     return (
@@ -234,11 +286,22 @@ function WorkcredPass() {
 
             {isActive && passId ? (
               <div className="rounded-lg border border-[#D7E9E5] bg-[#E5F3F0] p-5">
-                <div className="flex items-center gap-2 text-[#176B63]">
-                  <CheckCircle2 size={19} />
-                  <span className="text-sm font-bold">
-                    WORKCRED Pass issued
-                  </span>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-[#176B63]">
+                    <CheckCircle2 size={19} />
+                    <span className="text-sm font-bold">
+                      WORKCRED Pass issued
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#176B63] bg-white px-3 py-1.5 text-xs font-semibold text-[#176B63] print:hidden"
+                  >
+                    <Printer size={14} />
+                    Print / Save PDF
+                  </button>
                 </div>
 
                 <p className="mt-4 text-xs font-semibold uppercase tracking-wide text-[#425653]">
@@ -249,14 +312,52 @@ function WorkcredPass() {
                   {passId}
                 </p>
 
-                <p className="mt-4 text-sm font-semibold text-[#123B3A]">
+                <p className="mt-3 text-sm font-semibold text-[#123B3A]">
                   {getTierLabel(tier)}
                 </p>
 
-                <p className="mt-2 text-xs text-[#425653]">
-                  QR-based public verification will be enabled when the
-                  public verification endpoint is available.
-                </p>
+                {worker?.selectiveDisclosurePass && worker?.publicVerificationPath ? (
+                  <div className="mt-5 flex flex-col items-start gap-4 border-t border-[#C4DFD9] pt-4 sm:flex-row sm:items-center">
+                    <QrCodeSvg
+                      value={`${window.location.origin}${worker.publicVerificationPath}`}
+                    />
+                    <div className="min-w-0 flex-1 space-y-2">
+                      <p className="text-xs font-semibold text-[#123B3A]">
+                        Public verification URL
+                      </p>
+                      <p className="break-all rounded bg-white px-2.5 py-1.5 text-xs text-[#425653]">
+                        {`${window.location.origin}${worker.publicVerificationPath}`}
+                      </p>
+                      <div className="flex flex-wrap gap-2 print:hidden">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(
+                              `${window.location.origin}${worker.publicVerificationPath}`
+                            )
+                            setCopied(true)
+                            setTimeout(() => setCopied(false), 2000)
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg bg-[#176B63] px-3 py-1.5 text-xs font-semibold text-white"
+                        >
+                          <Copy size={13} />
+                          {copied ? 'Copied!' : 'Copy link'}
+                        </button>
+                        <Link
+                          to={worker.publicVerificationPath}
+                          className="inline-flex items-center gap-1 rounded-lg border border-[#176B63] bg-white px-3 py-1.5 text-xs font-semibold text-[#176B63]"
+                        >
+                          <ExternalLink size={13} />
+                          Open public view
+                        </Link>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="mt-4 rounded bg-white p-3 text-xs text-[#425653]">
+                    Public QR sharing is disabled because selective disclosure consent is not enabled for your Pass.
+                  </p>
+                )}
               </div>
             ) : (
               <div className="rounded-lg border border-[#E1E9E6] bg-[#F4F7F6] p-5">
@@ -302,7 +403,7 @@ function WorkcredPass() {
                     Issue date
                   </p>
                   <p className="mt-1 text-sm font-semibold">
-                    {worker?.issuedAt || 'Not available'}
+                    {formatPassDate(worker?.issuedAt)}
                   </p>
                 </div>
               </div>
@@ -314,7 +415,7 @@ function WorkcredPass() {
                     Expiry date
                   </p>
                   <p className="mt-1 text-sm font-semibold">
-                    {worker?.expiresAt || 'Not available'}
+                    {formatPassDate(worker?.expiresAt)}
                   </p>
                 </div>
               </div>

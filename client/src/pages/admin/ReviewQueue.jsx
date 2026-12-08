@@ -7,12 +7,14 @@ import {
   ClipboardList,
   Clock3,
   ShieldAlert,
-  CheckCircle2,
+  FileWarning,
   ChevronLeft,
   ChevronRight,
   AlertCircle,
   FileSearch,
   Filter,
+  FileCheck2,
+  UserCheck,
 } from 'lucide-react'
 
 import api from '../../lib/api'
@@ -22,7 +24,23 @@ const STATUS_OPTIONS = [
   { value: 'SUBMITTED', label: 'Submitted' },
   { value: 'AUTO_CHECKED', label: 'Auto Checked' },
   { value: 'IN_REVIEW', label: 'In Review' },
+  { value: 'ACTION_NEEDED', label: 'Awaiting Correction' },
   { value: 'ESCALATED', label: 'Escalated' },
+]
+
+const TIER_OPTIONS = [
+  { value: '', label: 'All Tiers' },
+  { value: 'TIER_0', label: 'Tier 0' },
+  { value: 'TIER_1', label: 'Tier 1' },
+  { value: 'TIER_2', label: 'Tier 2' },
+  { value: 'TIER_3', label: 'Tier 3' },
+]
+
+const SORT_OPTIONS = [
+  { value: 'submittedAt_asc', label: 'Oldest Submitted' },
+  { value: 'submittedAt_desc', label: 'Newest Submitted' },
+  { value: 'createdAt_desc', label: 'Newest Created' },
+  { value: 'createdAt_asc', label: 'Oldest Created' },
 ]
 
 const TRADE_OPTIONS = [
@@ -40,6 +58,7 @@ const STATUS_STYLES = {
   SUBMITTED: 'bg-blue-50 text-blue-700 border-blue-200',
   AUTO_CHECKED: 'bg-indigo-50 text-indigo-700 border-indigo-200',
   IN_REVIEW: 'bg-amber-50 text-amber-700 border-amber-200',
+  ACTION_NEEDED: 'bg-orange-50 text-orange-700 border-orange-200',
   ESCALATED: 'bg-red-50 text-red-700 border-red-200',
 }
 
@@ -89,7 +108,12 @@ const ReviewQueue = () => {
     SUBMITTED: 0,
     AUTO_CHECKED: 0,
     IN_REVIEW: 0,
+    ACTION_NEEDED: 0,
     ESCALATED: 0,
+  })
+  const [workload, setWorkload] = useState({
+    pendingDocumentReviews: 0,
+    myRecordedActions: 0,
   })
 
   const [pagination, setPagination] = useState({
@@ -105,6 +129,11 @@ const ReviewQueue = () => {
   const [search, setSearch] = useState('')
   const [applicationStatus, setApplicationStatus] = useState('')
   const [primaryTrade, setPrimaryTrade] = useState('')
+  const [verificationTier, setVerificationTier] = useState('')
+  const [submittedFrom, setSubmittedFrom] = useState('')
+  const [submittedTo, setSubmittedTo] = useState('')
+  const [pendingDocumentsOnly, setPendingDocumentsOnly] = useState(false)
+  const [sortBy, setSortBy] = useState('submittedAt_asc')
 
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -132,9 +161,14 @@ const ReviewQueue = () => {
         params: {
           page,
           limit: 10,
+          sortBy,
           ...(search && { search }),
           ...(applicationStatus && { applicationStatus }),
           ...(primaryTrade && { primaryTrade }),
+          ...(verificationTier && { verificationTier }),
+          ...(submittedFrom && { submittedFrom }),
+          ...(submittedTo && { submittedTo }),
+          ...(pendingDocumentsOnly && { pendingDocumentsOnly: 'true' }),
         },
       })
 
@@ -142,6 +176,7 @@ const ReviewQueue = () => {
 
       setProviders(data.providers || [])
       setStatusCounts(data.statusCounts || {})
+      setWorkload(data.workload || { pendingDocumentReviews: 0, myRecordedActions: 0 })
       setPagination(data.pagination || {})
     } catch (err) {
       if (err.response?.status === 401 || err.response?.status === 403) {
@@ -159,7 +194,17 @@ const ReviewQueue = () => {
       setLoading(false)
       setRefreshing(false)
     }
-  }, [search, applicationStatus, primaryTrade, navigate])
+  }, [
+    search,
+    applicationStatus,
+    primaryTrade,
+    verificationTier,
+    submittedFrom,
+    submittedTo,
+    pendingDocumentsOnly,
+    sortBy,
+    navigate,
+  ])
 
   useEffect(() => {
     fetchReviewQueue(1)
@@ -203,46 +248,72 @@ const ReviewQueue = () => {
         </button>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
         <SummaryCard
-          title="Submitted"
-          count={statusCounts.SUBMITTED}
+          title="Pending"
+          count={(statusCounts.SUBMITTED || 0) + (statusCounts.AUTO_CHECKED || 0)}
           icon={ClipboardList}
-          description="Awaiting initial review"
-        />
-
-        <SummaryCard
-          title="Auto Checked"
-          count={statusCounts.AUTO_CHECKED}
-          icon={CheckCircle2}
-          description="Awaiting human review"
+          description="Submitted & auto checked"
         />
 
         <SummaryCard
           title="In Review"
           count={statusCounts.IN_REVIEW}
           icon={Clock3}
-          description="Currently being reviewed"
+          description="Currently under review"
+        />
+
+        <SummaryCard
+          title="Corrections"
+          count={statusCounts.ACTION_NEEDED}
+          icon={FileWarning}
+          description="Awaiting worker update"
         />
 
         <SummaryCard
           title="Escalated"
           count={statusCounts.ESCALATED}
           icon={ShieldAlert}
-          description="Requires higher-level attention"
+          description="Compliance Lead queue"
+        />
+
+        <SummaryCard
+          title="Pending Docs"
+          count={workload.pendingDocumentReviews}
+          icon={FileCheck2}
+          description="Documents awaiting review"
+        />
+
+        <SummaryCard
+          title="My Decisions"
+          count={workload.myRecordedActions}
+          icon={UserCheck}
+          description="Your recorded review actions"
         />
       </div>
 
       <div className="rounded-xl border border-[var(--line)] bg-white p-4 sm:p-5">
-        <div className="mb-4 flex items-center gap-2">
-          <Filter size={17} className="text-[var(--brand-700)]" />
-          <h2 className="text-sm font-semibold text-[var(--ink-950)]">
-            Search and Filters
-          </h2>
+        <div className="mb-4 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Filter size={17} className="text-[var(--brand-700)]" />
+            <h2 className="text-sm font-semibold text-[var(--ink-950)]">
+              Search and Filters
+            </h2>
+          </div>
+
+          <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-[var(--ink-700)]">
+            <input
+              type="checkbox"
+              checked={pendingDocumentsOnly}
+              onChange={(event) => setPendingDocumentsOnly(event.target.checked)}
+              className="rounded border-[var(--line-strong)]"
+            />
+            Pending documents only
+          </label>
         </div>
 
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-          <div className="relative">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-3 lg:grid-cols-6">
+          <div className="relative md:col-span-2">
             <Search
               size={17}
               className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--ink-500)]"
@@ -252,7 +323,7 @@ const ReviewQueue = () => {
               type="search"
               value={searchInput}
               onChange={(event) => setSearchInput(event.target.value)}
-              placeholder="Search name or application ID"
+              placeholder="Search name, locality, or application ID"
               className="w-full rounded-lg border border-[var(--line-strong)] py-2.5 pl-10 pr-3 text-sm outline-none focus:border-[var(--brand-600)]"
             />
           </div>
@@ -280,6 +351,52 @@ const ReviewQueue = () => {
               </option>
             ))}
           </select>
+
+          <select
+            value={verificationTier}
+            onChange={(event) => setVerificationTier(event.target.value)}
+            className="rounded-lg border border-[var(--line-strong)] bg-white px-3 py-2.5 text-sm outline-none focus:border-[var(--brand-600)]"
+          >
+            {TIER_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={sortBy}
+            onChange={(event) => setSortBy(event.target.value)}
+            className="rounded-lg border border-[var(--line-strong)] bg-white px-3 py-2.5 text-sm outline-none focus:border-[var(--brand-600)]"
+          >
+            {SORT_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <label className="flex flex-col gap-1 text-xs text-[var(--ink-500)]">
+            Submitted from
+            <input
+              type="date"
+              value={submittedFrom}
+              onChange={(event) => setSubmittedFrom(event.target.value)}
+              className="rounded-lg border border-[var(--line-strong)] px-3 py-2 text-sm text-[var(--ink-950)] outline-none focus:border-[var(--brand-600)]"
+            />
+          </label>
+
+          <label className="flex flex-col gap-1 text-xs text-[var(--ink-500)]">
+            Submitted to
+            <input
+              type="date"
+              value={submittedTo}
+              onChange={(event) => setSubmittedTo(event.target.value)}
+              className="rounded-lg border border-[var(--line-strong)] px-3 py-2 text-sm text-[var(--ink-950)] outline-none focus:border-[var(--brand-600)]"
+            />
+          </label>
         </div>
       </div>
 
@@ -345,8 +462,9 @@ const ReviewQueue = () => {
                   <tr>
                     <th className="px-5 py-4 font-medium">Provider</th>
                     <th className="px-5 py-4 font-medium">Application ID</th>
-                    <th className="px-5 py-4 font-medium">Trade</th>
+                    <th className="px-5 py-4 font-medium">Trade & Tier</th>
                     <th className="px-5 py-4 font-medium">Submitted</th>
+                    <th className="px-5 py-4 font-medium">Pending Docs</th>
                     <th className="px-5 py-4 font-medium">Status</th>
                     <th className="px-5 py-4 font-medium">Action</th>
                   </tr>
@@ -370,11 +488,24 @@ const ReviewQueue = () => {
                       </td>
 
                       <td className="px-5 py-4 text-sm text-[var(--ink-700)]">
-                        {formatLabel(provider.primaryTrade)}
+                        <p>{formatLabel(provider.primaryTrade)}</p>
+                        <p className="mt-0.5 text-xs text-[var(--ink-500)]">
+                          {provider.verificationTier?.replace('_', ' ') || 'TIER 0'}
+                        </p>
                       </td>
 
                       <td className="px-5 py-4 text-sm text-[var(--ink-700)]">
                         {formatDate(provider.applicationSubmittedAt)}
+                      </td>
+
+                      <td className="px-5 py-4 text-sm text-[var(--ink-700)]">
+                        {provider.pendingDocumentsCount > 0 ? (
+                          <span className="inline-flex rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
+                            {provider.pendingDocumentsCount} pending
+                          </span>
+                        ) : (
+                          <span className="text-xs text-[var(--ink-500)]">0</span>
+                        )}
                       </td>
 
                       <td className="px-5 py-4">
@@ -394,7 +525,11 @@ const ReviewQueue = () => {
                           onClick={() => openProvider(provider.id)}
                           className="rounded-lg border border-[var(--line-strong)] px-3 py-2 text-xs font-semibold text-[var(--brand-700)] hover:bg-[var(--brand-100)]"
                         >
-                          Review Application
+                          {provider.canResolve
+                            ? 'Review Application'
+                            : provider.applicationStatus === 'ESCALATED'
+                              ? 'View (Compliance Lead)'
+                              : 'View Details'}
                         </button>
                       </td>
                     </tr>

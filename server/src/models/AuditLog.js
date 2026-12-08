@@ -15,7 +15,7 @@ const auditLogSchema = new mongoose.Schema(
       adminId: {
         type: mongoose.Schema.Types.ObjectId,
         ref: 'Admin',
-        required: true,
+        default: null,
       },
 
       name: {
@@ -27,7 +27,7 @@ const auditLogSchema = new mongoose.Schema(
 
       email: {
         type: String,
-        required: true,
+        default: null,
         lowercase: true,
         trim: true,
         maxlength: 254,
@@ -38,6 +38,11 @@ const auditLogSchema = new mongoose.Schema(
         enum: [
           'SENIOR_REVIEWER',
           'COMPLIANCE_LEAD',
+          'WORKER',
+          'ATTESTOR',
+          'AGENCY_USER',
+          'VERIFIER_USER',
+          'SYSTEM',
         ],
         required: true,
       },
@@ -57,6 +62,40 @@ const auditLogSchema = new mongoose.Schema(
         'APPLICATION_ESCALATED',
         'WORKCRED_PASS_STATUS_CHANGED',
         'ADMIN_ACCOUNT_CHANGED',
+
+        // Document Management Audit Actions
+        'DOCUMENT_PREVIEWED',
+        'DOCUMENT_REVIEWED',
+
+        // Verification Workflow Audit Actions
+        'VERIFICATION_RECORD_ADDED',
+        'VERIFICATION_TIER_CHANGED',
+        'VERIFICATION_ESCALATED',
+        'VERIFICATION_HUMAN_REVIEWED',
+        'VERIFICATION_REVALIDATION_FLAGGED',
+
+        // Work-Log Audit Actions
+        'WORKLOG_REVIEWED',
+        'WORKLOG_ATTESTATION_REQUESTED',
+        'WORKLOG_ATTESTATION_VERIFIED',
+        'WORKLOG_ATTESTATION_FAILED',
+        'AGENCY_REGISTERED',
+        'AGENCY_VERIFICATION_CHANGED',
+        'AGENCY_WORKER_LINKED',
+        'WORKLOG_L3_ATTESTED',
+        'WORKLOG_L3_CORRECTED',
+        'WORKLOG_L3_REVOKED',
+        'AGENCY_PROFILE_UPDATED',
+        'AGENCY_USER_ACCESS_CHANGED',
+        'AGENCY_WORKER_LINK_ENDED',
+        'VERIFIER_ORG_REGISTERED',
+        'VERIFIER_ORG_STATUS_CHANGED',
+        'VERIFIER_USER_CHANGED',
+        'VERIFIER_PASS_SCANNED',
+        'VERIFIER_ATTESTATION_SUBMITTED',
+        'BULK_ONBOARDING_PREVIEWED',
+        'BULK_ONBOARDING_CONFIRMED',
+        'DOCUMENT_MALWARE_BLOCKED',
       ],
       required: true,
     },
@@ -169,6 +208,10 @@ auditLogSchema.index({
 auditLogSchema.index({
   createdAt: -1,
 })
+
+// Organisation-scoped agency and verifier audit timelines.
+auditLogSchema.index({ 'metadata.agencyId': 1, createdAt: -1 }, { sparse: true })
+auditLogSchema.index({ 'metadata.verifierOrgId': 1, createdAt: -1 }, { sparse: true })
 
 // ============================================
 // AUDIT LOG MODEL

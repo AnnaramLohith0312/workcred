@@ -66,8 +66,46 @@ const generateAdminAccessToken = (admin) => {
 }
 
 
+// Token issued after successful Agency User authentication.
+const generateAgencyAccessToken = (agencyUser) => {
+  return jwt.sign(
+    {
+      agencyUserId: agencyUser.id || agencyUser._id.toString(),
+      agencyId: agencyUser.agencyId.toString(),
+      purpose: 'AGENCY_ACCESS',
+    },
+    getJwtSecret(),
+    {
+      algorithm: 'HS256',
+      expiresIn: '2h',
+      issuer: 'workcred-api',
+      audience: 'workcred-agency-access',
+    }
+  )
+}
+
+// Token issued after successful Verifier User authentication.
+const generateVerifierAccessToken = (verifierUser) => {
+  return jwt.sign(
+    {
+      verifierUserId: verifierUser.id || verifierUser._id.toString(),
+      verifierOrgId: verifierUser.verifierOrgId.toString(),
+      purpose: 'VERIFIER_ACCESS',
+    },
+    getJwtSecret(),
+    {
+      algorithm: 'HS256',
+      expiresIn: '4h',
+      issuer: 'workcred-api',
+      audience: 'workcred-verifier-access',
+    }
+  )
+}
+
 export {
   generateRegistrationToken,
   generateWorkerAccessToken,
   generateAdminAccessToken,
+  generateAgencyAccessToken,
+  generateVerifierAccessToken,
 }

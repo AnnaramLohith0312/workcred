@@ -1,0 +1,97 @@
+const DEFAULT_TRADE_TAXONOMY = [
+  {
+    tradeId: 'electrician',
+    label: 'Electrician',
+    summary: 'Wiring, MCB/DB panels, earthing, UPS',
+    isActive: true,
+    skills: [
+      { skillId: 'ELEC_HOUSE_WIRING', name: 'House wiring', isActive: true },
+      { skillId: 'ELEC_FAULT_TRACING', name: 'Fault tracing', isActive: true },
+      { skillId: 'ELEC_MCB_DB', name: 'MCB / DB panel maintenance', isActive: true },
+      { skillId: 'ELEC_EARTHING', name: 'Earthing', isActive: true },
+      { skillId: 'ELEC_INVERTER_UPS', name: 'Inverter & UPS setup', isActive: true },
+      { skillId: 'ELEC_PPE_PROTOCOLS', name: 'Electrical PPE protocols', isActive: true },
+    ],
+  },
+  {
+    tradeId: 'plumber',
+    label: 'Plumber',
+    summary: 'CPVC piping, sanitaryware, pump repair',
+    isActive: true,
+    skills: [
+      { skillId: 'PLUM_CPVC_PIPING', name: 'CPVC piping', isActive: true },
+      { skillId: 'PLUM_LEAK_DIAGNOSTICS', name: 'Leak diagnostics', isActive: true },
+      { skillId: 'PLUM_SANITARYWARE', name: 'Sanitaryware installation', isActive: true },
+      { skillId: 'PLUM_BOOSTER_PUMP', name: 'Booster pump repair', isActive: true },
+      { skillId: 'PLUM_OVERHEAD_TANK', name: 'Overhead tank maintenance', isActive: true },
+    ],
+  },
+  {
+    tradeId: 'ac',
+    label: 'AC & Appliance Technician',
+    summary: 'Split/window AC, fridge, RO, geyser',
+    isActive: true,
+    skills: [
+      { skillId: 'AC_SPLIT_WINDOW', name: 'Split / window AC servicing', isActive: true },
+      { skillId: 'AC_GAS_CHARGING', name: 'Gas charging', isActive: true },
+      { skillId: 'AC_PCB_DIAGNOSTICS', name: 'PCB diagnostics', isActive: true },
+      { skillId: 'AC_REFRIGERATOR', name: 'Refrigerator repair', isActive: true },
+      { skillId: 'AC_WASHING_MACHINE', name: 'Washing-machine repair', isActive: true },
+      { skillId: 'AC_RO_GEYSER', name: 'RO & geyser maintenance', isActive: true },
+    ],
+  },
+  {
+    tradeId: 'carpenter',
+    label: 'Carpenter',
+    summary: 'Modular kitchen, doors, locks, hardware',
+    isActive: true,
+    skills: [
+      { skillId: 'CARP_MODULAR_KITCHEN', name: 'Modular kitchen assembly', isActive: true },
+      { skillId: 'CARP_WARDROBE_FITTING', name: 'Wardrobe & cabinet fitting', isActive: true },
+      { skillId: 'CARP_DOOR_WINDOW', name: 'Door & window framing', isActive: true },
+      { skillId: 'CARP_LOCK_HARDWARE', name: 'Lock & hardware fitting', isActive: true },
+      { skillId: 'CARP_LAMINATE_FINISH', name: 'Laminate finishing', isActive: true },
+    ],
+  },
+  {
+    tradeId: 'painter',
+    label: 'Painter',
+    summary: 'Emulsion, putty, waterproofing, polish',
+    isActive: true,
+    skills: [
+      { skillId: 'PAINT_EMULSION', name: 'Interior & exterior emulsion', isActive: true },
+      { skillId: 'PAINT_PUTTY_PREP', name: 'Putty & surface preparation', isActive: true },
+      { skillId: 'PAINT_WATERPROOFING', name: 'Waterproofing coats', isActive: true },
+      { skillId: 'PAINT_WOOD_POLISH', name: 'Wood varnishing & polish', isActive: true },
+      { skillId: 'PAINT_SCAFFOLDING', name: 'Safe scaffolding', isActive: true },
+    ],
+  },
+  {
+    tradeId: 'cleaning',
+    label: 'Cleaning & Housekeeping',
+    summary: 'Deep cleaning, sanitisation, facility upkeep',
+    isActive: true,
+    skills: [
+      { skillId: 'CLEAN_DEEP_RESIDENTIAL', name: 'Deep residential cleaning', isActive: true },
+      { skillId: 'CLEAN_WASHROOM_SANITISE', name: 'Washroom sanitisation', isActive: true },
+      { skillId: 'CLEAN_APPLIANCE_HOUSEKEEPING', name: 'Appliance-assisted housekeeping', isActive: true },
+      { skillId: 'CLEAN_FACILITY_UPKEEP', name: 'Multi-trade facility upkeep', isActive: true },
+      { skillId: 'CLEAN_CHEMICAL_SAFETY', name: 'Safe chemical handling', isActive: true },
+    ],
+  },
+  {
+    tradeId: 'beauty',
+    label: 'Beauty & Personal Care',
+    summary: 'Skin care, hair styling, sanitised kit',
+    isActive: true,
+    skills: [
+      { skillId: 'BEAUTY_FACIAL_SKIN', name: 'Facial & skin treatments', isActive: true },
+      { skillId: 'BEAUTY_WAXING_THREADING', name: 'Waxing & threading hygiene', isActive: true },
+      { skillId: 'BEAUTY_BRIDAL_MAKEUP', name: 'Bridal makeup', isActive: true },
+      { skillId: 'BEAUTY_HAIR_STYLING', name: 'Hair cutting & styling', isActive: true },
+      { skillId: 'BEAUTY_SANITISED_KIT', name: 'Sanitised kit practices', isActive: true },
+    ],
+  },
+]
+
+export { DEFAULT_TRADE_TAXONOMY }

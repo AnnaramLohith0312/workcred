@@ -5,6 +5,7 @@ import {
   Users,
   ClipboardCheck,
   ScrollText,
+  FileSpreadsheet,
   ShieldCheck,
   LogOut,
   ChevronDown,
@@ -31,6 +32,11 @@ const navigationItems = [
     label: 'Audit Logs',
     path: '/admin/audit-logs',
     icon: ScrollText,
+  },
+  {
+    label: 'Bulk Onboarding',
+    path: '/admin/bulk-onboarding',
+    icon: FileSpreadsheet,
   },
 ]
 
