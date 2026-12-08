@@ -1,5 +1,6 @@
 
 import jwt from 'jsonwebtoken'
+import mongoose from 'mongoose'
 
 const getJwtSecret = () => {
   const secret = process.env.JWT_SECRET
@@ -92,6 +93,7 @@ const requireWorkerAccessToken = (req, res, next) => {
     if (
       decoded.purpose !== 'WORKER_ACCESS' ||
       typeof decoded.workerId !== 'string' ||
+      !mongoose.isValidObjectId(decoded.workerId) ||
       typeof decoded.mobileNumber !== 'string'
     ) {
       return res.status(401).json({

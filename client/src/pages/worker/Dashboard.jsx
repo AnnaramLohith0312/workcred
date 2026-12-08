@@ -1,7 +1,8 @@
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import {
   ShieldCheck,
+  AlertTriangle,
   Home,
   UserRound,
   BadgeCheck,
@@ -10,6 +11,13 @@ import {
   BriefcaseBusiness,
   Clock3,
   ArrowRight,
+  FileText,
+  CheckCircle2,
+  UploadCloud,
+  ChevronLeft,
+  ChevronRight,
+  RefreshCw,
+  Bell,
 } from 'lucide-react'
 
 import { Link, useNavigate } from 'react-router-dom'
@@ -42,6 +50,48 @@ function StatusBadge({ status }) {
   )
 }
 
+// Reusable document review status badge.
+function DocumentReviewBadge({ status }) {
+  const styles = {
+    PENDING: 'bg-blue-100 text-blue-800',
+    UNDER_REVIEW: 'bg-amber-100 text-amber-800',
+    APPROVED: 'bg-green-100 text-green-800',
+    REJECTED: 'bg-red-100 text-red-800',
+    REUPLOAD_REQUIRED: 'bg-amber-100 text-amber-800',
+  }
+
+  return (
+    <span
+      className={`inline-flex shrink-0 items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+        styles[status] || 'bg-gray-100 text-gray-700'
+      }`}
+    >
+      {status ? status.replaceAll('_', ' ') : 'PENDING'}
+    </span>
+  )
+}
+
+function formatDateTime(value) {
+  if (!value) return null
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return null
+  return date.toLocaleString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
+
+const DOCUMENT_TYPE_LABELS = {
+  IDENTITY_PROOF: 'Identity Proof',
+  ADDRESS_PROOF: 'Address Proof',
+  SKILL_CERTIFICATE: 'Skill Certificate',
+  EXPERIENCE_PROOF: 'Experience Proof',
+  OTHER: 'Supporting Document',
+}
+
 // Reusable dashboard card.
 function DashboardCard({ title, children }) {
   return (
@@ -60,19 +110,18 @@ function WorkerDashboard() {
 
   // Worker information fetched from the backend.
   const [worker, setWorker] = useState(null)
-
-  // Timeline will remain empty until a real backend event system exists.
-  const [timeline] = useState([])
+  const [historyPage, setHistoryPage] = useState(1)
+  const [notifications, setNotifications] = useState([])
+  const [unreadCount, setUnreadCount] = useState(0)
+  const [statusAlertsEnabled, setStatusAlertsEnabled] = useState(false)
 
   // Loading and error states.
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
-  // Fetch the authenticated worker's profile.
-  useEffect(() => {
-    let isMounted = true
-
-    async function loadWorkerProfile() {
+  // Fetch the authenticated worker's profile and dashboard summary.
+  const loadWorkerProfile = useCallback(
+    async (targetPage = historyPage) => {
       const token = sessionStorage.getItem(WORKER_ACCESS_TOKEN_KEY)
 
       // No worker access token means the user must authenticate.
@@ -85,64 +134,129 @@ function WorkerDashboard() {
         setLoading(true)
         setError('')
 
-        const response = await api.get('/workers/me', {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        })
+        const [profileRes, notifRes] = await Promise.all([
+          api.get('/workers/me', {
+            params: {
+              historyPage: targetPage,
+              historyLimit: 5,
+            },
+            headers: {
+              Authorization: `Bearer ${token}`,
+            },
+          }),
+          api
+            .get('/workers/me/notifications', {
+              params: { page: 1, limit: 10 },
+              headers: {
+                Authorization: `Bearer ${token}`,
+              },
+            })
+            .catch(() => null),
+        ])
 
-        if (!response.data?.data) {
+        if (!profileRes.data?.data) {
           throw new Error(
             'Worker profile was not returned by the server.'
           )
         }
 
-        if (isMounted) {
-          setWorker(response.data.data)
+        setWorker(profileRes.data.data)
+
+        if (notifRes?.data?.data) {
+          setNotifications(notifRes.data.data.notifications || [])
+          setUnreadCount(notifRes.data.data.unreadCount || 0)
+          setStatusAlertsEnabled(Boolean(notifRes.data.data.statusAlertsEnabled))
         }
       } catch (requestError) {
         // Invalid or expired access token.
         if (requestError.response?.status === 401) {
           sessionStorage.removeItem(WORKER_ACCESS_TOKEN_KEY)
-
-          if (isMounted) {
-            navigate('/worker/auth', { replace: true })
-          }
-
+          navigate('/worker/auth', { replace: true })
           return
         }
 
         // Display other API or server errors.
-        if (isMounted) {
-          setError(
-            requestError.response?.data?.message ||
-              requestError.message ||
-              'Unable to load your WORKCRED profile. Please try again.'
-          )
-        }
+        setError(
+          requestError.response?.data?.message ||
+            requestError.message ||
+            'Unable to load your WORKCRED profile. Please try again.'
+        )
       } finally {
-        if (isMounted) {
-          setLoading(false)
-        }
+        setLoading(false)
       }
-    }
+    },
+    [historyPage, navigate]
+  )
 
-    loadWorkerProfile()
+  useEffect(() => {
+    loadWorkerProfile(historyPage)
+  }, [historyPage, loadWorkerProfile])
 
-    return () => {
-      isMounted = false
+  async function handleMarkNotificationRead(notificationId) {
+    try {
+      await api.patch(`/workers/me/notifications/${notificationId}/read`)
+      setNotifications((prev) =>
+        prev.map((n) => (n.id === notificationId ? { ...n, isRead: true } : n))
+      )
+      setUnreadCount((c) => Math.max(0, c - 1))
+    } catch {
+      // Non-blocking UI action
     }
-  }, [navigate])
+  }
+
+  async function handleMarkAllRead() {
+    try {
+      await api.patch('/workers/me/notifications/read-all')
+      setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })))
+      setUnreadCount(0)
+    } catch {
+      // Non-blocking UI action
+    }
+  }
 
   // Extract worker information from the API response.
   const fullName = worker?.fullName || 'Welcome to WORKCRED'
   const trade = worker?.primaryTrade || 'Trade not available'
   const locality = worker?.workingLocality || 'Location not available'
+  const workAffiliationLabel =
+    worker?.workAffiliation === 'AGENCY_LINKED'
+      ? 'Agency-linked'
+      : worker?.workAffiliation === 'INDEPENDENT'
+        ? 'Independent'
+        : null
 
   const applicationId = worker?.applicationId
   const applicationStatus = worker?.applicationStatus
+  const applicationSubmittedAt = formatDateTime(worker?.applicationSubmittedAt)
   const verificationTier = worker?.verificationTier
   const passStatus = worker?.passStatus
+  const passId = worker?.passId
+
+  const documents = Array.isArray(worker?.documents) ? worker.documents : []
+  const documentSummary = worker?.documentSummary || {
+    total: documents.length,
+    pending: 0,
+    underReview: 0,
+    approved: 0,
+    rejected: 0,
+    reuploadRequired: 0,
+  }
+  const profileCompletion = worker?.profileCompletion || null
+  const correctionRequests = worker?.correctionRequests || {
+    hasOutstanding: applicationStatus === 'ACTION_NEEDED',
+    applicationReason: null,
+    requestedAt: null,
+    documentCorrections: [],
+  }
+  const timeline = Array.isArray(worker?.timeline?.items)
+    ? worker.timeline.items
+    : []
+  const timelinePagination = worker?.timeline?.pagination || {
+    currentPage: 1,
+    totalPages: 1,
+    hasNextPage: false,
+    hasPreviousPage: false,
+  }
 
   // Application status descriptions.
   const statusDescriptions = {
@@ -231,9 +345,10 @@ function WorkerDashboard() {
 
           <button
             type="button"
-            onClick={() => window.location.reload()}
-            className="mt-5 rounded-lg bg-[#176B63] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#123B3A]"
+            onClick={() => loadWorkerProfile(historyPage)}
+            className="mt-5 inline-flex items-center gap-2 rounded-lg bg-[#176B63] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#123B3A]"
           >
+            <RefreshCw size={15} />
             Try Again
           </button>
 
@@ -327,6 +442,18 @@ function WorkerDashboard() {
               {locality}
             </span>
 
+            {workAffiliationLabel && (
+              <span className="rounded-full bg-[#E5F3F0] px-2.5 py-0.5 text-xs font-semibold text-[#123B3A]">
+                {workAffiliationLabel}
+              </span>
+            )}
+
+            {typeof worker?.yearsOfExperience === 'number' && (
+              <span className="text-xs font-medium text-[#425653]">
+                {worker.yearsOfExperience} yrs experience
+              </span>
+            )}
+
           </div>
 
         </section>
@@ -336,6 +463,49 @@ function WorkerDashboard() {
 
           {/* Left column */}
           <div className="flex flex-col gap-5 lg:col-span-7">
+            
+{/* Action Needed Alert */}
+{(applicationStatus === 'ACTION_NEEDED' || correctionRequests.hasOutstanding) && (
+  <section className="rounded-xl border border-[#F0D9A6] bg-[#FFF4D6] p-5">
+    <div className="flex items-start gap-3">
+      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-white text-[#B7791F]">
+        <AlertTriangle size={22} />
+      </div>
+
+      <div className="flex min-w-0 flex-1 flex-col gap-2">
+        <div>
+          <h2 className="text-base font-bold text-[#765B2D]">
+            Action Required
+          </h2>
+
+          <p className="mt-1 text-sm leading-6 text-[#425653]">
+            {correctionRequests.applicationReason ||
+              'Your application requires an additional document or correction. Please review the requested action.'}
+          </p>
+
+          {correctionRequests.documentCorrections?.length > 0 && (
+            <ul className="mt-2 space-y-1 text-xs text-[#765B2D]">
+              {correctionRequests.documentCorrections.map((item) => (
+                <li key={item.documentId}>
+                  • <span className="font-semibold">{DOCUMENT_TYPE_LABELS[item.documentType] || item.documentType}:</span>{' '}
+                  {item.reason}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        <Link
+          to="/worker/action-needed"
+          className="inline-flex min-h-10 items-center justify-center gap-2 self-start rounded-lg bg-[#176B63] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[#123B3A]"
+        >
+          View Correction Request
+          <ArrowRight size={16} />
+        </Link>
+      </div>
+    </div>
+  </section>
+)}
 
             {/* Application status */}
             <DashboardCard title="Application Overview">
@@ -349,6 +519,12 @@ function WorkerDashboard() {
 
                   <p className="mt-1 font-semibold">
                     {applicationId || 'Not available'}
+                  </p>
+
+                  <p className="mt-1 text-xs text-[#687B77]">
+                    {applicationSubmittedAt
+                      ? `Submitted on ${applicationSubmittedAt}`
+                      : 'Not yet submitted'}
                   </p>
                 </div>
 
@@ -367,14 +543,86 @@ function WorkerDashboard() {
                 </span>
 
                 <Link
-                  to="/worker/review"
+                  to={applicationStatus === 'DRAFT' ? '/worker/review' : '/worker/account/profile'}
                   className="inline-flex items-center gap-2 rounded-lg bg-[#176B63] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#123B3A]"
                 >
-                  View application
+                  {applicationStatus === 'DRAFT' ? 'Complete & submit' : 'View application'}
                   <ArrowRight size={16} />
                 </Link>
 
               </div>
+
+            </DashboardCard>
+
+            {/* Document upload & review status */}
+            <DashboardCard title="Documents & Review Status">
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#687B77]">
+                <span>
+                  {documentSummary.total} uploaded · {documentSummary.approved} approved ·{' '}
+                  {documentSummary.pending + documentSummary.underReview} pending review
+                </span>
+
+                {(applicationStatus === 'DRAFT' || applicationStatus === 'ACTION_NEEDED') && (
+                  <Link
+                    to="/worker/documents"
+                    className="inline-flex items-center gap-1 font-semibold text-[#176B63] hover:underline"
+                  >
+                    <UploadCloud size={14} />
+                    Manage documents
+                  </Link>
+                )}
+              </div>
+
+              {documents.length > 0 ? (
+                <ul className="flex flex-col gap-3">
+                  {documents.map((doc) => (
+                    <li
+                      key={doc.id}
+                      className="flex flex-col gap-1.5 rounded-lg border border-[#E1E9E6] bg-[#F8FAF9] p-3"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <FileText size={16} className="shrink-0 text-[#176B63]" />
+                          <div className="min-w-0">
+                            <p className="text-sm font-semibold text-[#172B2A]">
+                              {DOCUMENT_TYPE_LABELS[doc.documentType] || doc.documentType}
+                            </p>
+                            <p className="truncate text-xs text-[#687B77]">
+                              {doc.originalFileName}
+                            </p>
+                          </div>
+                        </div>
+
+                        <DocumentReviewBadge status={doc.reviewStatus} />
+                      </div>
+
+                      {doc.reviewNote && (
+                        <p className="rounded bg-white px-2.5 py-1.5 text-xs text-[#425653]">
+                          Reviewer note: {doc.reviewNote}
+                        </p>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed border-[#C9D6D2] py-6 text-center">
+                  <UploadCloud size={24} className="text-[#687B77]" />
+                  <p className="text-sm font-medium text-[#172B2A]">
+                    No documents uploaded yet
+                  </p>
+                  <p className="text-xs text-[#687B77]">
+                    Upload your identity document to prepare your application for review.
+                  </p>
+                  <Link
+                    to="/worker/documents"
+                    className="mt-1 inline-flex items-center gap-1.5 rounded-lg bg-[#176B63] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#123B3A]"
+                  >
+                    Upload documents
+                    <ArrowRight size={14} />
+                  </Link>
+                </div>
+              )}
 
             </DashboardCard>
 
@@ -383,38 +631,70 @@ function WorkerDashboard() {
 
               {timeline.length > 0 ? (
 
-                <ol className="flex flex-col gap-4">
+                <>
+                  <ol className="flex flex-col gap-4">
 
-                  {timeline.map((item, index) => (
-                    <li
-                      key={item.id || index}
-                      className="flex gap-3"
-                    >
+                    {timeline.map((item, index) => (
+                      <li
+                        key={item.id || index}
+                        className="flex gap-3"
+                      >
 
-                      <div className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full bg-[#176B63]" />
+                        <div className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full bg-[#176B63]" />
 
-                      <div className="min-w-0">
+                        <div className="min-w-0">
 
-                        <p className="text-sm font-semibold text-[#172B2A]">
-                          {item.action}
-                        </p>
-
-                        <p className="mt-1 text-sm leading-5 text-[#687B77]">
-                          {item.detail}
-                        </p>
-
-                        {item.timestamp && (
-                          <p className="mt-1 text-xs text-[#687B77]">
-                            {item.timestamp}
+                          <p className="text-sm font-semibold text-[#172B2A]">
+                            {item.title || (item.newStatus ? item.newStatus.replaceAll('_', ' ') : 'Status update')}
                           </p>
-                        )}
 
-                      </div>
+                          {(item.description || item.reason) && (
+                            <p className="mt-1 text-sm leading-5 text-[#687B77]">
+                              {item.description || item.reason}
+                            </p>
+                          )}
 
-                    </li>
-                  ))}
+                          {item.changedAt && (
+                            <p className="mt-1 text-xs text-[#687B77]">
+                              {formatDateTime(item.changedAt)}
+                            </p>
+                          )}
 
-                </ol>
+                        </div>
+
+                      </li>
+                    ))}
+
+                  </ol>
+
+                  {timelinePagination.totalPages > 1 && (
+                    <div className="flex items-center justify-between border-t border-[#E1E9E6] pt-3 text-xs">
+                      <button
+                        type="button"
+                        disabled={!timelinePagination.hasPreviousPage}
+                        onClick={() => setHistoryPage((p) => Math.max(1, p - 1))}
+                        className="inline-flex items-center gap-1 rounded-md border border-[#D5E1DD] px-2.5 py-1.5 font-semibold text-[#425653] disabled:opacity-40"
+                      >
+                        <ChevronLeft size={14} />
+                        Previous
+                      </button>
+
+                      <span className="text-[#687B77]">
+                        Page {timelinePagination.currentPage} of {timelinePagination.totalPages}
+                      </span>
+
+                      <button
+                        type="button"
+                        disabled={!timelinePagination.hasNextPage}
+                        onClick={() => setHistoryPage((p) => p + 1)}
+                        className="inline-flex items-center gap-1 rounded-md border border-[#D5E1DD] px-2.5 py-1.5 font-semibold text-[#425653] disabled:opacity-40"
+                      >
+                        Next
+                        <ChevronRight size={14} />
+                      </button>
+                    </div>
+                  )}
+                </>
 
               ) : (
 
@@ -440,6 +720,108 @@ function WorkerDashboard() {
 
           {/* Right column */}
           <div className="flex flex-col gap-5 lg:col-span-5">
+
+            {/* In-App Notifications */}
+            <DashboardCard title="Notifications">
+              <div className="flex items-center justify-between text-xs text-[#687B77]">
+                <span className="inline-flex items-center gap-1.5 font-medium">
+                  <Bell size={14} className="text-[#176B63]" />
+                  {unreadCount} unread in-app alert{unreadCount === 1 ? '' : 's'}
+                </span>
+
+                {unreadCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleMarkAllRead}
+                    className="font-semibold text-[#176B63] hover:underline"
+                  >
+                    Mark all read
+                  </button>
+                )}
+              </div>
+
+              {notifications.length > 0 ? (
+                <ul className="flex flex-col gap-2.5">
+                  {notifications.map((notif) => (
+                    <li
+                      key={notif.id}
+                      className={`rounded-lg border p-3 text-xs ${
+                        notif.isRead
+                          ? 'border-[#E1E9E6] bg-[#F8FAF9]'
+                          : 'border-[#B7DFD5] bg-[#E5F3F0]'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="font-semibold text-[#172B2A]">
+                          {notif.title}
+                        </p>
+                        {!notif.isRead && (
+                          <button
+                            type="button"
+                            onClick={() => handleMarkNotificationRead(notif.id)}
+                            className="shrink-0 font-semibold text-[#176B63] hover:underline"
+                          >
+                            Mark read
+                          </button>
+                        )}
+                      </div>
+                      <p className="mt-1 leading-5 text-[#425653]">
+                        {notif.message}
+                      </p>
+                      {notif.createdAt && (
+                        <p className="mt-1 text-[11px] text-[#687B77]">
+                          {formatDateTime(notif.createdAt)}
+                        </p>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="py-3 text-xs text-[#687B77]">
+                  {statusAlertsEnabled
+                    ? 'No notifications recorded yet. Status updates will appear here.'
+                    : 'Status alerts consent is currently off. In-app status notifications are not generated.'}
+                </p>
+              )}
+            </DashboardCard>
+
+            {/* Profile Completion */}
+            {profileCompletion && (
+              <DashboardCard title="Profile Completion">
+                <div className="flex items-center justify-between text-sm">
+                  <span className="font-semibold text-[#172B2A]">
+                    {profileCompletion.completedSteps} of {profileCompletion.totalSteps} items complete
+                  </span>
+                  <span className="font-bold text-[#176B63]">
+                    {profileCompletion.percentage}%
+                  </span>
+                </div>
+
+                <div
+                  className="h-2.5 w-full overflow-hidden rounded-full bg-[#E5F3F0]"
+                  role="progressbar"
+                  aria-valuenow={profileCompletion.percentage}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                >
+                  <div
+                    className="h-full rounded-full bg-[#176B63] transition-all"
+                    style={{ width: `${profileCompletion.percentage}%` }}
+                  />
+                </div>
+
+                {profileCompletion.missingItems?.length > 0 ? (
+                  <p className="text-xs leading-5 text-[#687B77]">
+                    Remaining: {profileCompletion.missingItems.join(', ')}
+                  </p>
+                ) : (
+                  <p className="flex items-center gap-1.5 text-xs font-medium text-[#176B63]">
+                    <CheckCircle2 size={14} />
+                    All required profile items are recorded.
+                  </p>
+                )}
+              </DashboardCard>
+            )}
 
             {/* Verification tier */}
             <DashboardCard title="Verification Tier">
@@ -479,7 +861,9 @@ function WorkerDashboard() {
 
                 <div>
                   <p className="text-sm font-semibold">
-                    {passStatus || 'Not available'}
+                    {passStatus === 'ACTIVE' && passId
+                      ? `ACTIVE · ${passId}`
+                      : passStatus || 'Not available'}
                   </p>
 
                   <p className="mt-1 text-xs text-[#687B77]">
@@ -525,13 +909,32 @@ function WorkerDashboard() {
 
               </div>
 
-              <Link
-                to="/worker/account/profile"
-                className="inline-flex items-center gap-2 self-start text-sm font-semibold text-[#176B63]"
-              >
-                View profile
-                <ArrowRight size={16} />
-              </Link>
+              <div className="flex flex-wrap items-center gap-4">
+                <Link
+                  to="/worker/account/profile"
+                  className="inline-flex items-center gap-2 text-sm font-semibold text-[#176B63]"
+                >
+                  View profile
+                  <ArrowRight size={16} />
+                </Link>
+
+                <Link
+                  to="/worker/portfolio"
+                  className="inline-flex items-center gap-1 text-sm font-semibold text-[#176B63]"
+                >
+                  Work portfolio
+                  <ArrowRight size={16} />
+                </Link>
+
+                {applicationStatus === 'DRAFT' && (
+                  <Link
+                    to="/worker/profile"
+                    className="inline-flex items-center gap-1 text-sm font-semibold text-[#425653] hover:text-[#176B63]"
+                  >
+                    Edit draft
+                  </Link>
+                )}
+              </div>
 
             </DashboardCard>
 

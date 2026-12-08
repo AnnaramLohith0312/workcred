@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import api from './lib/api'
 import {
   ArrowLeft, ArrowRight, CheckCircle2, Circle, CircleHelp,
@@ -11,8 +11,26 @@ import {
   BrowserRouter, Link, Navigate, Route, Routes,
   useNavigate, useSearchParams,
 } from 'react-router-dom'
-import Dashboard from './pages/worker/Dashboard'
-import ProfessionalProfile from './pages/worker/ProfessionalProfile'
+const Dashboard = lazy(() => import('./pages/worker/Dashboard'))
+const ProfessionalProfile = lazy(() => import('./pages/worker/ProfessionalProfile'))
+const ActionNeeded = lazy(() => import('./pages/worker/ActionNeeded'))
+const WorkcredPass = lazy(() => import('./pages/worker/WorkcredPass'))
+const WorkPortfolio = lazy(() => import('./pages/worker/WorkPortfolio'))
+const PublicVerify = lazy(() => import('./pages/public/PublicVerify'))
+const WorkAttestation = lazy(() => import('./pages/public/WorkAttestation'))
+const AgencyLogin = lazy(() => import('./pages/agency/AgencyLogin'))
+const AgencyPortal = lazy(() => import('./pages/agency/AgencyPortal'))
+const VerifierLogin = lazy(() => import('./pages/verifier/VerifierLogin'))
+const VerifierPortal = lazy(() => import('./pages/verifier/VerifierPortal'))
+const AdminLogin = lazy(() => import('./pages/admin/AdminLogin'))
+const AdminLayout = lazy(() => import('./pages/admin/AdminLayout'))
+const AdminOverview = lazy(() => import('./pages/admin/AdminOverview'))
+const AdminProtectedRoute = lazy(() => import('./pages/admin/AdminProtectedRoute'))
+const ProviderDirectory = lazy(() => import('./pages/admin/ProviderDirectory'))
+const ProviderDetails = lazy(() => import('./pages/admin/ProviderDetails'))
+const AuditLogs = lazy(() => import('./pages/admin/AuditLogs'))
+const ReviewQueue = lazy(() => import('./pages/admin/ReviewQueue'))
+const AdminBulkOnboarding = lazy(() => import('./pages/admin/AdminBulkOnboarding'))
 
 // ============================================
 // CONFIGURATION & LOCAL STORAGE
@@ -26,7 +44,22 @@ const EXPERIENCE_KEY = 'workcred_experience_v1'
 const LOCATION_KEY = 'workcred_working_location_v1'
 const REGISTRATION_TOKEN_KEY = 'workcred_registration_token'
 const WORKER_ACCESS_TOKEN_KEY = 'workcred_access_token'
-const DOCUMENTS_KEY = 'workcred_documents_v1'
+
+// Temporary in-memory document storage.
+// File objects are never written to localStorage or sessionStorage.
+const pendingWorkerDocuments = {
+  identityFile: null,
+  certificateFile: null,
+
+  identityDocument: null,
+  certificate: null,
+
+  uploaded: {
+    identityDocument: null,
+    certificate: null,
+  },
+}
+
 
 
 const translations = {
@@ -331,6 +364,7 @@ function MobileOtpPage() {
   const [seconds, setSeconds] = useState(0)
   const [error, setError] = useState('')
   const [success, setSuccess] = useState(false)
+  const [verifiedAccountType, setVerifiedAccountType] = useState('')
   const [isSending, setIsSending] = useState(false)
   const [isVerifying, setIsVerifying] = useState(false)
   const otpRefs = useRef([])
@@ -433,51 +467,74 @@ function MobileOtpPage() {
     otpRefs.current[Math.min(digits.length, 5)]?.focus()
   }
 
-  async function verifyOtp(event) {
-    event.preventDefault()
+  
+async function verifyOtp(event) {
+  event.preventDefault()
 
-    const code = otp.join('')
+  const code = otp.join('')
 
-    if (code.length !== 6) {
-      setError('Please enter all 6 digits of the verification code.')
+  if (code.length !== 6) {
+    setError('Please enter all 6 digits of the verification code.')
+    return
+  }
+
+  setIsVerifying(true)
+  setError('')
+  setSuccess(false)
+  setVerifiedAccountType('')
+
+  try {
+    const mobileNumber = `+91${phone}`
+
+    const response = await api.post('/auth/verify-otp', {
+      mobileNumber,
+      otp: code,
+    })
+
+    const data = response.data?.data
+    const token = data?.token
+    const accountExists = data?.accountExists
+    const tokenType = data?.tokenType
+
+    if (!token) {
+      throw new Error('OTP verification succeeded, but no authentication token was returned.')
+    }
+
+    if (mode === 'login' && accountExists === false) {
+      throw new Error('No WORKCRED account was found for this mobile number. Please register first.')
+    }
+
+    if (accountExists === true && tokenType === 'WORKER_ACCESS') {
+      sessionStorage.removeItem(REGISTRATION_TOKEN_KEY)
+      sessionStorage.setItem(WORKER_ACCESS_TOKEN_KEY, token)
+
+      setVerifiedAccountType('existing')
+      setSuccess(true)
       return
     }
 
-    setIsVerifying(true)
-    setError('')
-    setSuccess(false)
-
-    try {
-      const mobileNumber = `+91${phone}`
-
-      const response = await api.post('/auth/verify-otp', {
-        mobileNumber,
-        otp: code,
-      })
-
-      const token = response.data?.data?.token
-
-      if (!token) {
-        throw new Error(
-          'The server verified the mobile number but did not return a registration token.'
-        )
-      }
-
-      // This is a short-lived registration token, not a permanent login session.
+    if (accountExists === false && tokenType === 'REGISTRATION') {
+      sessionStorage.removeItem(WORKER_ACCESS_TOKEN_KEY)
       sessionStorage.setItem(REGISTRATION_TOKEN_KEY, token)
+
+      setVerifiedAccountType('new')
       setSuccess(true)
-      setError('')
-    } catch (requestError) {
-      setError(
-        getApiErrorMessage(
-          requestError,
-          'Unable to verify the code. Please request a new code and try again.'
-        )
-      )
-    } finally {
-      setIsVerifying(false)
+      return
     }
+
+    throw new Error('Unexpected account or token type returned by the server.')
+  } catch (requestError) {
+    setError(
+      getApiErrorMessage(
+        requestError,
+        'Unable to verify the code. Please request a new code and try again.'
+      )
+    )
+  } finally {
+    setIsVerifying(false)
   }
+}
+
 
   async function resendOtp() {
     if (seconds > 0 || isSending) return
@@ -486,13 +543,16 @@ function MobileOtpPage() {
   }
 
   function changeNumber() {
-    sessionStorage.removeItem(REGISTRATION_TOKEN_KEY)
-    setStage('phone')
-    setOtp(['', '', '', '', '', ''])
-    setError('')
-    setSuccess(false)
-    setSeconds(0)
-  }
+  sessionStorage.removeItem(REGISTRATION_TOKEN_KEY)
+  sessionStorage.removeItem(WORKER_ACCESS_TOKEN_KEY)
+
+  setStage('phone')
+  setOtp(['', '', '', '', '', ''])
+  setError('')
+  setSuccess(false)
+  setVerifiedAccountType('')
+  setSeconds(0)
+}
 
   const maskedPhone = `+91 ••••• •${phone.slice(-4)}`
 
@@ -670,23 +730,46 @@ function MobileOtpPage() {
                 </div>
               )}
 
-              {success && (
-                <div role="status" className="flex items-start gap-3 rounded-lg border border-green-200 bg-green-50 p-4 text-sm text-green-800">
-                  <CheckCircle2 size={20} />
-                  <div>
-                    <strong>Mobile number verified successfully</strong>
-                    <p className="mt-1 text-xs">
-                      A short-lived registration token has been created for the next onboarding steps.
-                    </p>
-                    <Link
-                      to="/worker/consent"
-                      className="mt-3 inline-flex items-center gap-2 font-bold underline"
-                    >
-                      Continue to Consent <ArrowRight size={15} />
-                    </Link>
-                  </div>
-                </div>
-              )}
+             
+{success && (
+  <div
+    role="status"
+    className="flex items-start gap-3 rounded-lg border border-green-200 bg-green-50 p-4 text-sm text-green-800"
+  >
+    <CheckCircle2 size={20} />
+
+    <div>
+      {verifiedAccountType === 'existing' ? (
+        <>
+          <strong>Welcome back! Your mobile number is verified.</strong>
+          <p className="mt-1 text-xs">
+            Your existing WORKCRED account has been authenticated successfully.
+          </p>
+          <Link
+            to="/worker/dashboard"
+            className="mt-3 inline-flex items-center gap-2 font-bold underline"
+          >
+            Continue to Dashboard <ArrowRight size={15} />
+          </Link>
+        </>
+      ) : (
+        <>
+          <strong>Mobile number verified successfully.</strong>
+          <p className="mt-1 text-xs">
+            Your registration session is ready. Continue with onboarding.
+          </p>
+          <Link
+            to="/worker/consent"
+            className="mt-3 inline-flex items-center gap-2 font-bold underline"
+          >
+            Continue to Consent <ArrowRight size={15} />
+          </Link>
+        </>
+      )}
+    </div>
+  </div>
+)}
+
 
               <button
                 type="submit"
@@ -1017,7 +1100,9 @@ function BasicProfilePage() {
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="flex flex-col gap-2">
-              <label htmlFor="birth-year" className={labelClass}>Year of birth</label>
+              <label htmlFor="birth-year" className={labelClass}>
+  Year of birth *
+</label>
               <input
                 id="birth-year"
                 type="text"
@@ -1085,11 +1170,37 @@ function BasicProfilePage() {
 function TradeSkillsPage() {
   const navigate = useNavigate()
   const saved = readRecord(TRADE_KEY)
+  const [taxonomyTrades, setTaxonomyTrades] = useState(TRADES)
   const [activeTrade, setActiveTrade] = useState(saved?.primaryTrade || '')
   const [skillsByTrade, setSkillsByTrade] = useState(saved?.skillsByTrade || {})
   const [error, setError] = useState('')
 
-  const selectedTrade = TRADES.find((trade) => trade.id === activeTrade)
+  useEffect(() => {
+    let active = true
+    api
+      .get('/taxonomy')
+      .then((res) => {
+        if (!active) return
+        const serverTrades = res.data?.data?.trades
+        if (Array.isArray(serverTrades) && serverTrades.length > 0) {
+          setTaxonomyTrades(
+            serverTrades.map((t) => ({
+              id: t.tradeId || t.id,
+              label: t.label,
+              summary: t.summary || '',
+              skills: (t.skills || []).map((s) => s.name),
+              skillObjects: t.skills || [],
+            }))
+          )
+        }
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const selectedTrade = taxonomyTrades.find((trade) => trade.id === activeTrade)
   const selectedSkills = skillsByTrade[activeTrade] || []
 
   function selectTrade(id) {
@@ -1114,9 +1225,9 @@ function TradeSkillsPage() {
       return
     }
 
-    const trade = TRADES.find((item) => item.id === activeTrade)
+    const trade = taxonomyTrades.find((item) => item.id === activeTrade)
     const validSkills = (skillsByTrade[activeTrade] || []).filter(
-      (skill) => trade.skills.includes(skill)
+      (skill) => trade?.skills?.includes(skill)
     )
 
     if (validSkills.length === 0) {
@@ -1124,10 +1235,15 @@ function TradeSkillsPage() {
       return
     }
 
+    const skillLookup = new Map(
+      (trade?.skillObjects || []).map((s) => [s.name, s.skillId])
+    )
+
     const record = {
       primaryTrade: activeTrade,
       primaryTradeLabel: trade.label,
       selectedSkills: validSkills.map((skill) => ({
+        skillId: skillLookup.get(skill) || null,
         name: skill,
         evidenceStatus: 'WORKER_DECLARED',
       })),
@@ -2132,10 +2248,63 @@ function WorkingLocationPage() {
 function DocumentUploadPlaceholder() {
   const navigate = useNavigate()
 
-  const [identityFile, setIdentityFile] = useState(null)
-  const [certificateFile, setCertificateFile] = useState(null)
+  const [identityFile, setIdentityFile] = useState(
+    pendingWorkerDocuments.identityFile
+  )
+
+  const [certificateFile, setCertificateFile] = useState(
+    pendingWorkerDocuments.certificateFile
+  )
+
   const [error, setError] = useState('')
-  const [saved, setSaved] = useState(false)
+  const [recoveringServerDocs, setRecoveringServerDocs] = useState(false)
+
+  useEffect(() => {
+    const token = sessionStorage.getItem(WORKER_ACCESS_TOKEN_KEY)
+    if (!token) return
+
+    let active = true
+    setRecoveringServerDocs(true)
+
+    api
+      .get('/workers/me', {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+      .then((res) => {
+        if (!active) return
+        const docs = res.data?.data?.documents || []
+        const activeId = docs.find(
+          (d) =>
+            d.documentType === 'IDENTITY_PROOF' &&
+            ['PENDING', 'UNDER_REVIEW', 'APPROVED'].includes(d.reviewStatus)
+        )
+        const activeCert = docs.find(
+          (d) =>
+            d.documentType === 'SKILL_CERTIFICATE' &&
+            ['PENDING', 'UNDER_REVIEW', 'APPROVED'].includes(d.reviewStatus)
+        )
+        if (activeId) {
+          pendingWorkerDocuments.uploaded.identityDocument = activeId
+          pendingWorkerDocuments.identityFile = null
+          setIdentityFile(null)
+        }
+        if (activeCert) {
+          pendingWorkerDocuments.uploaded.certificate = activeCert
+          pendingWorkerDocuments.certificateFile = null
+          setCertificateFile(null)
+        }
+      })
+      .catch(() => {
+        // Ignore recovery errors here; W10 handles expired sessions cleanly.
+      })
+      .finally(() => {
+        if (active) setRecoveringServerDocs(false)
+      })
+
+    return () => {
+      active = false
+    }
+  }, [])
 
   const MAX_FILE_SIZE = 5 * 1024 * 1024
 
@@ -2147,7 +2316,6 @@ function DocumentUploadPlaceholder() {
 
   function handleFileChange(event, documentType) {
     setError('')
-    setSaved(false)
 
     const file = event.target.files?.[0]
 
@@ -2159,61 +2327,83 @@ function DocumentUploadPlaceholder() {
       return
     }
 
-    if (file.size > MAX_FILE_SIZE) {
-      setError('File size must not exceed 5 MB.')
+    if (file.size < 1 || file.size > MAX_FILE_SIZE) {
+      setError('File size must be greater than 0 and must not exceed 5 MB.')
       event.target.value = ''
       return
     }
 
+    const fileRecord = {
+      fileName: file.name,
+      fileSize: file.size,
+      fileType: file.type,
+    }
+
     if (documentType === 'identity') {
+      if (pendingWorkerDocuments.uploaded.identityDocument) {
+        setError('An identity document has already been uploaded for this application.')
+        event.target.value = ''
+        return
+      }
+
+      pendingWorkerDocuments.identityFile = file
+      pendingWorkerDocuments.identityDocument = fileRecord
+
       setIdentityFile(file)
     } else {
+      if (pendingWorkerDocuments.uploaded.certificate) {
+        setError('A certificate has already been uploaded for this application.')
+        event.target.value = ''
+        return
+      }
+
+      pendingWorkerDocuments.certificateFile = file
+      pendingWorkerDocuments.certificate = fileRecord
+
       setCertificateFile(file)
     }
+
+    event.target.value = ''
   }
 
   function removeFile(documentType) {
     if (documentType === 'identity') {
+      if (pendingWorkerDocuments.uploaded.identityDocument) {
+        setError('An uploaded identity document cannot be removed from this screen.')
+        return
+      }
+
+      pendingWorkerDocuments.identityFile = null
+      pendingWorkerDocuments.identityDocument = null
+
       setIdentityFile(null)
     } else {
+      if (pendingWorkerDocuments.uploaded.certificate) {
+        setError('An uploaded certificate cannot be removed from this screen.')
+        return
+      }
+
+      pendingWorkerDocuments.certificateFile = null
+      pendingWorkerDocuments.certificate = null
+
       setCertificateFile(null)
     }
 
-    setSaved(false)
+    setError('')
   }
 
   function handleContinue() {
     setError('')
 
-    if (!identityFile) {
+    if (
+      !identityFile &&
+      !pendingWorkerDocuments.uploaded.identityDocument
+    ) {
       setError('Please select an identity document to continue.')
       return
     }
 
-    const record = {
-      identityDocument: {
-        fileName: identityFile.name,
-        fileSize: identityFile.size,
-        fileType: identityFile.type,
-      },
-      certificate: certificateFile
-        ? {
-            fileName: certificateFile.name,
-            fileSize: certificateFile.size,
-            fileType: certificateFile.type,
-          }
-        : null,
-      storageStatus: 'LOCAL_SELECTION_ONLY',
-      recordedAt: new Date().toISOString(),
-    }
-
-    try {
-      localStorage.setItem(DOCUMENTS_KEY, JSON.stringify(record))
-      setSaved(true)
-      navigate('/worker/review')
-    } catch {
-      setError('Unable to save document details. Please try again.')
-    }
+    navigate('/worker/review')
   }
 
   function formatFileSize(bytes) {
@@ -2225,14 +2415,18 @@ function DocumentUploadPlaceholder() {
     description,
     documentType,
     file,
+    uploaded,
     required,
   }) {
     return (
       <div className="rounded-xl border border-[#E1E9E6] p-5">
+
         <div className="flex items-start justify-between gap-3">
+
           <div>
             <h2 className="text-sm font-bold text-[#172B2A]">
               {title}
+
               {required && (
                 <span className="ml-1 text-red-600">*</span>
               )}
@@ -2243,17 +2437,49 @@ function DocumentUploadPlaceholder() {
             </p>
           </div>
 
-          <FileText className="shrink-0 text-[#176B63]" size={22} />
+          <FileText
+            className="shrink-0 text-[#176B63]"
+            size={22}
+          />
+
         </div>
 
-        {file ? (
+        {uploaded ? (
+
+          <div className="mt-4 rounded-lg border border-[#B8DDD4] bg-[#E5F3F0] p-3">
+
+            <div className="flex items-center gap-2">
+              <CheckCircle2
+                size={18}
+                className="text-[#176B63]"
+              />
+
+              <p className="text-sm font-semibold text-[#123B3A]">
+                Uploaded successfully
+              </p>
+            </div>
+
+            <p className="mt-2 text-xs text-[#425653]">
+              {uploaded.originalFileName || 'Document uploaded'}
+            </p>
+
+            <p className="mt-1 text-xs text-[#687B77]">
+              Review status: {uploaded.reviewStatus || 'PENDING'}
+            </p>
+
+          </div>
+
+        ) : file ? (
+
           <div className="mt-4 flex items-center justify-between gap-3 rounded-lg bg-[#E5F3F0] p-3">
+
             <div className="min-w-0">
               <p className="truncate text-sm font-semibold text-[#123B3A]">
                 {file.name}
               </p>
+
               <p className="mt-1 text-xs text-[#687B77]">
-                {formatFileSize(file.size)}
+                {formatFileSize(file.size)} · Ready for secure upload
               </p>
             </div>
 
@@ -2264,10 +2490,17 @@ function DocumentUploadPlaceholder() {
             >
               Remove
             </button>
+
           </div>
+
         ) : (
+
           <label className="mt-4 flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed border-[#C9D6D2] bg-[#F8FAF9] px-4 py-7 text-center transition hover:border-[#176B63]">
-            <Upload size={25} className="mb-2 text-[#176B63]" />
+
+            <Upload
+              size={25}
+              className="mb-2 text-[#176B63]"
+            />
 
             <span className="text-sm font-semibold text-[#176B63]">
               Choose a file
@@ -2285,25 +2518,34 @@ function DocumentUploadPlaceholder() {
                 handleFileChange(event, documentType)
               }
             />
+
           </label>
+
         )}
+
       </div>
     )
   }
 
   return (
     <div className="flex min-h-screen flex-col bg-[#F4F7F6] text-[#172B2A]">
+
       <header className="border-b border-[#E1E9E6] bg-white px-5 py-4">
         <div className="mx-auto flex max-w-4xl items-center justify-between">
+
           <Brand />
+
           <span className="text-xs font-semibold text-[#687B77]">
             W09 · Document Upload
           </span>
+
         </div>
       </header>
 
       <main className="mx-auto flex w-full max-w-2xl flex-1 items-center px-5 py-10">
+
         <section className="w-full rounded-xl border border-[#E1E9E6] bg-white p-6 md:p-8">
+
           <span className="text-xs font-bold uppercase tracking-widest text-[#176B63]">
             DOCUMENT VERIFICATION
           </span>
@@ -2322,12 +2564,20 @@ function DocumentUploadPlaceholder() {
             reviewers assess your application.
           </p>
 
+          {recoveringServerDocs && (
+            <p className="mt-3 text-xs font-medium text-[#176B63]">
+              Checking your saved draft documents…
+            </p>
+          )}
+
           <div className="mt-6 space-y-4">
+
             <FileSelector
               title="Identity document"
               description="Select an identity document for verification."
               documentType="identity"
               file={identityFile}
+              uploaded={pendingWorkerDocuments.uploaded.identityDocument}
               required
             />
 
@@ -2336,30 +2586,38 @@ function DocumentUploadPlaceholder() {
               description="Optional. Add a relevant trade certificate or supporting evidence."
               documentType="certificate"
               file={certificateFile}
+              uploaded={pendingWorkerDocuments.uploaded.certificate}
               required={false}
             />
+
           </div>
 
-          <div className="mt-6 rounded-lg border border-[#F0D9A6] bg-[#FFF4D6] p-4">
+          <div className="mt-6 rounded-lg border border-[#B8DDD4] bg-[#E5F3F0] p-4">
+
             <div className="flex items-start gap-3">
+
               <ShieldCheck
                 size={20}
-                className="mt-0.5 shrink-0 text-[#B7791F]"
+                className="mt-0.5 shrink-0 text-[#176B63]"
               />
 
               <div>
-                <p className="text-sm font-semibold text-[#6D4A12]">
-                  Development mode — no secure upload yet
+
+                <p className="text-sm font-semibold text-[#123B3A]">
+                  Secure document storage
                 </p>
 
-                <p className="mt-1 text-xs leading-5 text-[#765B2D]">
-                  Selected files remain in your browser session.
-                  Only file details are saved on this device.
-                  Files are not uploaded to WORKCRED or available
-                  to reviewers. Do not select real identity documents.
+                <p className="mt-1 text-xs leading-5 text-[#425653]">
+                  Selected files are held temporarily in application memory.
+                  After your worker profile is created, files will be uploaded
+                  to private WORKCRED storage. They will not be stored in
+                  browser local storage.
                 </p>
+
               </div>
+
             </div>
+
           </div>
 
           {error && (
@@ -2371,16 +2629,8 @@ function DocumentUploadPlaceholder() {
             </div>
           )}
 
-          {saved && (
-            <p
-              role="status"
-              className="mt-5 rounded-lg border border-[#B8DDC7] bg-[#E6F4EC] p-3 text-sm font-medium text-[#18794E]"
-            >
-              Document selection details saved on this device.
-            </p>
-          )}
-
           <div className="mt-7 flex flex-col-reverse justify-between gap-3 border-t border-[#E1E9E6] pt-5 sm:flex-row">
+
             <Link
               to="/worker/location"
               className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[#E1E9E6] px-5 text-sm font-semibold"
@@ -2396,30 +2646,127 @@ function DocumentUploadPlaceholder() {
               Review Application
               <ArrowRight size={17} />
             </button>
+
           </div>
+
         </section>
+
       </main>
 
       <PageFooter />
+
     </div>
   )
 }
 
 
+
+
 // ============================================
 // W10 — REVIEW APPLICATION & SAVE DRAFT
+// SECURE DOCUMENT UPLOAD INTEGRATION
 // ============================================
 
 function ReviewApplicationPage() {
   const navigate = useNavigate()
+
   const profile = readRecord(PROFILE_KEY) || {}
   const trade = readRecord(TRADE_KEY) || {}
   const experience = readRecord(EXPERIENCE_KEY) || {}
   const location = readRecord(LOCATION_KEY) || {}
-  const documents = readRecord(DOCUMENTS_KEY) || {}
+
+  // File objects are held only in application memory.
+  const documents = pendingWorkerDocuments
+
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [savedApplication, setSavedApplication] = useState(null)
+  const [submitting, setSubmitting] = useState(false)
+  const [submittedApplication, setSubmittedApplication] = useState(null)
+  const [uploadingDocuments, setUploadingDocuments] = useState(false)
+  const [sessionExpired, setSessionExpired] = useState(false)
+  const [recoveringDraft, setRecoveringDraft] = useState(false)
+  const [recoveredNotice, setRecoveredNotice] = useState('')
+  const [updatingDraft, setUpdatingDraft] = useState(false)
+  const [saveIndicator, setSaveIndicator] = useState('')
+
+  const [documentUploadState, setDocumentUploadState] = useState({
+    identity: Boolean(pendingWorkerDocuments.uploaded.identityDocument),
+    certificate: Boolean(pendingWorkerDocuments.uploaded.certificate),
+  })
+
+  // Recover server-backed draft & uploaded document status after refresh or OTP login.
+  useEffect(() => {
+    const token = sessionStorage.getItem(WORKER_ACCESS_TOKEN_KEY)
+    if (!token) return
+
+    let active = true
+    setRecoveringDraft(true)
+
+    api
+      .get('/workers/me', {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+      .then((res) => {
+        if (!active) return
+        const worker = res.data?.data
+        if (!worker?.applicationId) return
+
+        setSavedApplication(worker)
+        if (worker.applicationStatus && worker.applicationStatus !== 'DRAFT') {
+          setSubmittedApplication(worker)
+        }
+
+        const docs = Array.isArray(worker.documents) ? worker.documents : []
+        const activeId = docs.find(
+          (d) =>
+            d.documentType === 'IDENTITY_PROOF' &&
+            ['PENDING', 'UNDER_REVIEW', 'APPROVED'].includes(d.reviewStatus)
+        )
+        const activeCert = docs.find(
+          (d) =>
+            d.documentType === 'SKILL_CERTIFICATE' &&
+            ['PENDING', 'UNDER_REVIEW', 'APPROVED'].includes(d.reviewStatus)
+        )
+
+        if (activeId) {
+          pendingWorkerDocuments.uploaded.identityDocument = activeId
+          pendingWorkerDocuments.identityFile = null
+        }
+        if (activeCert) {
+          pendingWorkerDocuments.uploaded.certificate = activeCert
+          pendingWorkerDocuments.certificateFile = null
+        }
+
+        setDocumentUploadState({
+          identity: Boolean(activeId),
+          certificate: Boolean(activeCert),
+        })
+
+        if (!activeId && !pendingWorkerDocuments.identityFile) {
+          setRecoveredNotice(
+            'Your draft was recovered from the server. Any file that was selected but not uploaded before refresh must be reselected.'
+          )
+        } else {
+          setRecoveredNotice('Your saved draft was recovered from the server.')
+        }
+      })
+      .catch((err) => {
+        if (!active) return
+        if (err.response?.status === 401) {
+          sessionStorage.removeItem(WORKER_ACCESS_TOKEN_KEY)
+          setSessionExpired(true)
+          setError('Your worker session has expired. Please sign in again.')
+        }
+      })
+      .finally(() => {
+        if (active) setRecoveringDraft(false)
+      })
+
+    return () => {
+      active = false
+    }
+  }, [])
 
   const affiliationMap = {
     Independent: 'INDEPENDENT',
@@ -2430,228 +2777,1033 @@ function ReviewApplicationPage() {
     ? trade.selectedSkills.map((skill) => skill.name).filter(Boolean)
     : []
 
+  // ============================================
+  // UPLOAD PENDING DOCUMENTS
+  // ============================================
+
+  async function uploadPendingDocuments() {
+    const token = sessionStorage.getItem(WORKER_ACCESS_TOKEN_KEY)
+
+    if (!token) {
+      setSessionExpired(true)
+      setError('Your worker session has expired. Please sign in again.')
+      return false
+    }
+
+    // Identity document is mandatory.
+    if (
+      !pendingWorkerDocuments.uploaded.identityDocument &&
+      !pendingWorkerDocuments.identityFile
+    ) {
+      setError(
+        'An identity document is required before application submission.'
+      )
+      return false
+    }
+
+    const uploadTasks = [
+      {
+        key: 'identity',
+        fileKey: 'identityFile',
+        uploadedKey: 'identityDocument',
+        documentType: 'IDENTITY_PROOF',
+      },
+      {
+        key: 'certificate',
+        fileKey: 'certificateFile',
+        uploadedKey: 'certificate',
+        documentType: 'SKILL_CERTIFICATE',
+      },
+    ]
+
+    setUploadingDocuments(true)
+    setError('')
+
+    try {
+      for (const task of uploadTasks) {
+        const file = pendingWorkerDocuments[task.fileKey]
+
+        // Do not upload a document twice.
+        if (pendingWorkerDocuments.uploaded[task.uploadedKey]) {
+          continue
+        }
+
+        // Certificate is optional, identity is mandatory.
+        if (!file) {
+          if (task.key === 'identity') {
+            throw new Error('Please select an identity document.')
+          }
+
+          continue
+        }
+
+        const formData = new FormData()
+
+        // IMPORTANT:
+        // Backend Multer expects the file field to be named "document".
+        formData.append('document', file)
+        formData.append('documentType', task.documentType)
+
+        const response = await api.post(
+          '/workers/me/documents',
+          formData,
+          {
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'Content-Type': 'multipart/form-data',
+            },
+          }
+        )
+
+        const uploadedDocument = response.data?.data?.document
+
+        if (!uploadedDocument) {
+          throw new Error(
+            `The server did not confirm the ${task.key} document upload.`
+          )
+        }
+
+        // Store only the safe server response in memory.
+        pendingWorkerDocuments.uploaded[task.uploadedKey] =
+          uploadedDocument
+
+        // Remove the original File object after successful upload.
+        pendingWorkerDocuments[task.fileKey] = null
+
+        setDocumentUploadState((current) => ({
+          ...current,
+          [task.key]: true,
+        }))
+      }
+
+      if (!pendingWorkerDocuments.uploaded.identityDocument) {
+        throw new Error(
+          'Identity document upload is required before submission.'
+        )
+      }
+
+      return true
+    } catch (uploadError) {
+      const status = uploadError.response?.status
+
+      const message =
+        uploadError.response?.data?.message ||
+        uploadError.message ||
+        'Document upload failed. Please try again.'
+
+      if (status === 401) {
+        sessionStorage.removeItem(WORKER_ACCESS_TOKEN_KEY)
+        setSessionExpired(true)
+        setError(
+          'Your worker session has expired. Please sign in again.'
+        )
+      } else if (status === 413) {
+        setError(
+          'The selected document exceeds the allowed file size.'
+        )
+      } else {
+        setError(message)
+      }
+
+      return false
+    } finally {
+      setUploadingDocuments(false)
+    }
+  }
+
+  // ============================================
+  // SAVE WORKER PROFILE AS DRAFT
+  // ============================================
+
   async function handleSaveDraft() {
     setError('')
 
     const token = sessionStorage.getItem(REGISTRATION_TOKEN_KEY)
+
     if (!token) {
-      setError('Your verified registration session is missing or expired. Please verify your mobile number again.')
+      setError(
+        'Your verified registration session is missing or expired. Please verify your mobile number again.'
+      )
       return
     }
 
     const fullName = String(profile.fullName || '').trim()
     const birthYearText = String(profile.birthYear || '').trim()
     const yearsText = String(experience.years ?? '').trim()
+
     const yearsOfExperience = Number(yearsText)
-    const yearOfBirth = birthYearText ? Number(birthYearText) : undefined
+    const yearOfBirth = birthYearText
+      ? Number(birthYearText)
+      : undefined
+
     const workAffiliation = affiliationMap[profile.affiliation]
 
     if (fullName.length < 2) {
-      setError('Your full name is missing. Return to Basic Profile and complete it.')
+      setError(
+        'Your full name is missing. Return to Basic Profile and complete it.'
+      )
       return
     }
+
     if (!workAffiliation) {
-      setError('Your work affiliation is missing. Return to Basic Profile and select it.')
+      setError(
+        'Your work affiliation is missing. Return to Basic Profile and select it.'
+      )
       return
     }
+
     if (!trade.primaryTrade || selectedSkills.length === 0) {
-      setError('Your primary trade or skills are missing. Return to Trade & Skills and complete them.')
+      setError(
+        'Your primary trade or skills are missing. Return to Trade & Skills and complete them.'
+      )
       return
     }
-    if (yearsText === '' || !Number.isInteger(yearsOfExperience) || yearsOfExperience < 0 || yearsOfExperience > 70) {
-      setError('Enter a valid whole number of completed experience years (0–70) in Experience & Certificates.')
+
+    if (
+      yearsText === '' ||
+      !Number.isInteger(yearsOfExperience) ||
+      yearsOfExperience < 0 ||
+      yearsOfExperience > 70
+    ) {
+      setError(
+        'Enter a valid whole number of completed experience years (0–70) in Experience & Certificates.'
+      )
       return
     }
-    if (birthYearText && (!Number.isInteger(yearOfBirth) || yearOfBirth < 1940 || yearOfBirth > new Date().getFullYear() - 18)) {
-      setError('Enter a valid year of birth. The registration requires the worker to be at least 18 years old.')
+
+    if (
+      !birthYearText ||
+      !Number.isInteger(yearOfBirth) ||
+      yearOfBirth < 1940 ||
+      yearOfBirth > new Date().getFullYear() - 18
+    ) {
+      setError(
+        'Year of birth is required. Enter a valid year confirming that you are at least 18 years old.'
+      )
       return
     }
+
     if (!String(location.workingLocality || '').trim()) {
-      setError('Your working locality is missing. Return to Working Location and complete it.')
+      setError(
+        'Your working locality is missing. Return to Working Location and complete it.'
+      )
       return
     }
 
-    
-const consent = readRecord(CONSENT_KEY) || {}
+    const consent = readRecord(CONSENT_KEY) || {}
 
-if (consent.identityDocumentReview !== true) {
-  setError(
-    'Mandatory identity and document review consent is missing. Please return to the Consent step and provide your consent.'
-  )
-  return
-}
+    if (consent.identityDocumentReview !== true) {
+      setError(
+        'Mandatory identity and document review consent is missing. Please return to the Consent step and provide your consent.'
+      )
+      return
+    }
 
-const payload = {
-  fullName,
-  ...(yearOfBirth ? { yearOfBirth } : {}),
-  preferredLanguage: profile.preferredLanguage || getLanguage(),
-  workAffiliation,
-  primaryTrade: trade.primaryTrade,
-  skills: selectedSkills,
-  yearsOfExperience,
-  ...(experience.workSummary ? { workSummary: experience.workSummary } : {}),
-  workingLocality: String(location.workingLocality || '').trim(),
-  ...(location.permanentAddress
-    ? { permanentAddress: String(location.permanentAddress).trim() }
-    : {}),
-  consent: {
-    identityDocumentReview: consent.identityDocumentReview === true,
-    selectiveDisclosurePass: consent.selectiveDisclosurePass === true,
-    statusAlerts: consent.statusAlerts === true,
-    language:
-      consent.language ||
-      profile.preferredLanguage ||
-      getLanguage(),
-  },
-}
+    const payload = {
+      fullName,
+      yearOfBirth,
+      preferredLanguage: profile.preferredLanguage || getLanguage(),
+      workAffiliation,
+      primaryTrade: trade.primaryTrade,
+      skills: selectedSkills,
+      yearsOfExperience,
 
+      ...(experience.workSummary
+        ? { workSummary: experience.workSummary }
+        : {}),
+
+      workingLocality: String(location.workingLocality || '').trim(),
+
+      ...(location.permanentAddress
+        ? {
+            permanentAddress: String(
+              location.permanentAddress
+            ).trim(),
+          }
+        : {}),
+
+      consent: {
+        identityDocumentReview:
+          consent.identityDocumentReview === true,
+
+        selectiveDisclosurePass:
+          consent.selectiveDisclosurePass === true,
+
+        statusAlerts: consent.statusAlerts === true,
+
+        language:
+          consent.language ||
+          profile.preferredLanguage ||
+          getLanguage(),
+      },
+    }
 
     setSaving(true)
+
     try {
-      const response = await api.post('/workers/register', payload, {
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-      })
+      const response = await api.post(
+        '/workers/register',
+        payload,
+        {
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        }
+      )
 
-      
-const application = response.data?.data
+      const application = response.data?.data
 
-if (!application?.applicationId) {
-  throw new Error(
-    'The server response did not include an application ID.'
-  )
-}
+      if (!application?.applicationId) {
+        throw new Error(
+          'The server response did not include an application ID.'
+        )
+      }
 
-if (!application?.accessToken) {
-  throw new Error(
-    'The application was created, but the worker access token was not returned.'
-  )
-}
+      if (!application?.accessToken) {
+        throw new Error(
+          'The application was created, but the worker access token was not returned.'
+        )
+      }
 
-// Save the worker's authenticated session.
-sessionStorage.setItem(
-  WORKER_ACCESS_TOKEN_KEY,
-  application.accessToken
-)
+      // Save the worker's authenticated session.
+      sessionStorage.setItem(
+        WORKER_ACCESS_TOKEN_KEY,
+        application.accessToken
+      )
 
-// Registration token is no longer needed.
-sessionStorage.removeItem(REGISTRATION_TOKEN_KEY)
+      // Registration token is no longer needed.
+      sessionStorage.removeItem(REGISTRATION_TOKEN_KEY)
 
-setSavedApplication(application)
+      // Preserve the created draft even if document upload fails.
+      setSavedApplication(application)
 
+      // Upload documents after the worker record and access token exist.
+      // A failed upload can be retried from the saved-draft screen.
+      await uploadPendingDocuments()
     } catch (requestError) {
       const status = requestError.response?.status
       const serverMessage = requestError.response?.data?.message
+
       if (status === 401) {
-        setError('Your registration session has expired. Please return to mobile verification and request a new OTP.')
+        setError(
+          'Your registration session has expired. Please return to mobile verification and request a new OTP.'
+        )
       } else if (status === 409) {
-        setError(serverMessage || 'A worker account with this mobile number already exists. Please contact the WORKCRED team for assistance.')
+        setError(
+          serverMessage ||
+          'A worker account with this mobile number already exists. Please contact the WORKCRED team for assistance.'
+        )
       } else if (status === 400) {
         const details = requestError.response?.data?.errors
-        setError(Array.isArray(details) && details.length
-          ? details.map((item) => item.message || item).join(' · ')
-          : serverMessage || 'Some details did not pass validation. Review the form and try again.')
+
+        setError(
+          Array.isArray(details) && details.length
+            ? details
+                .map((item) => item.message || item)
+                .join(' · ')
+            : serverMessage ||
+              'Some details did not pass validation. Review the form and try again.'
+        )
       } else {
-        setError(serverMessage || requestError.message || 'Unable to save your draft. Please try again.')
+        setError(
+          serverMessage ||
+          requestError.message ||
+          'Unable to save your draft. Please try again.'
+        )
       }
     } finally {
       setSaving(false)
     }
   }
 
+  // ============================================
+  // UPDATE EXISTING DRAFT PROFILE (PATCH /workers/me)
+  // ============================================
+
+  async function handleUpdateSavedDraft() {
+    const token = sessionStorage.getItem(WORKER_ACCESS_TOKEN_KEY)
+    if (!token) {
+      setSessionExpired(true)
+      setError('Your worker session has expired. Please sign in again.')
+      return
+    }
+
+    const fullName = String(profile.fullName || '').trim()
+    const birthYearText = String(profile.birthYear || '').trim()
+    const yearsText = String(experience.years ?? '').trim()
+    const workAffiliation = affiliationMap[profile.affiliation]
+
+    const patchPayload = {
+      ...(fullName.length >= 2 ? { fullName } : {}),
+      ...(birthYearText ? { yearOfBirth: Number(birthYearText) } : {}),
+      ...(profile.preferredLanguage ? { preferredLanguage: profile.preferredLanguage } : {}),
+      ...(workAffiliation ? { workAffiliation } : {}),
+      ...(trade.primaryTrade ? { primaryTrade: trade.primaryTrade } : {}),
+      ...(selectedSkills.length > 0 ? { skills: selectedSkills } : {}),
+      ...(yearsText !== '' ? { yearsOfExperience: Number(yearsText) } : {}),
+      ...(experience.workSummary ? { workSummary: experience.workSummary } : {}),
+      ...(String(location.workingLocality || '').trim()
+        ? { workingLocality: String(location.workingLocality).trim() }
+        : {}),
+    }
+
+    setUpdatingDraft(true)
+    setSaveIndicator('Saving changes…')
+    setError('')
+
+    try {
+      const response = await api.patch('/workers/me', patchPayload, {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+
+      if (response.data?.data) {
+        setSavedApplication((prev) => ({ ...prev, ...response.data.data }))
+      }
+      setSaveIndicator('Changes saved to your draft.')
+    } catch (requestError) {
+      const status = requestError.response?.status
+      setSaveIndicator('')
+      if (status === 401) {
+        sessionStorage.removeItem(WORKER_ACCESS_TOKEN_KEY)
+        setSessionExpired(true)
+        setError('Your worker session has expired. Please sign in again.')
+      } else {
+        setError(
+          requestError.response?.data?.message ||
+            'Unable to save profile updates. Please try again.'
+        )
+      }
+    } finally {
+      setUpdatingDraft(false)
+    }
+  }
+
+  // ============================================
+  // RETRY DOCUMENT UPLOAD
+  // ============================================
+
+  async function handleRetryDocumentUpload() {
+    setError('')
+
+    await uploadPendingDocuments()
+  }
+
+  // ============================================
+  // SUBMIT APPLICATION
+  // ============================================
+
+  async function handleSubmitApplication() {
+    setError('')
+    setSubmitting(true)
+
+    try {
+      // Ensure required documents are uploaded before submission.
+      const uploadsSucceeded = await uploadPendingDocuments()
+
+      if (!uploadsSucceeded) {
+        return
+      }
+
+      const response = await api.post('/workers/me/submit')
+
+      const application = response.data?.data
+
+      if (application?.applicationStatus !== 'SUBMITTED') {
+        throw new Error(
+          'The server did not confirm that your application was submitted.'
+        )
+      }
+
+      setSubmittedApplication(application)
+    } catch (requestError) {
+      const status = requestError.response?.status
+      const serverMessage = requestError.response?.data?.message
+
+      const details =
+        requestError.response?.data?.errors ||
+        requestError.response?.data?.details
+
+      if (status === 401) {
+        sessionStorage.removeItem(WORKER_ACCESS_TOKEN_KEY)
+        setSessionExpired(true)
+        setError(
+          'Your worker session has expired. Please sign in again.'
+        )
+      } else if (
+        status === 400 &&
+        Array.isArray(details) &&
+        details.length
+      ) {
+        setError(
+          details
+            .map((item) => item.message || item)
+            .join(' · ')
+        )
+      } else {
+        setError(
+          serverMessage ||
+          requestError.message ||
+          'Unable to submit your application. Please try again.'
+        )
+      }
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  // ============================================
+  // DOCUMENT DISPLAY HELPERS
+  // ============================================
+
+  const identityUploaded = Boolean(
+    pendingWorkerDocuments.uploaded.identityDocument
+  )
+
+  const certificateUploaded = Boolean(
+    pendingWorkerDocuments.uploaded.certificate
+  )
+
+  const certificateSelected = Boolean(
+    pendingWorkerDocuments.certificateFile
+  )
+
+  const certificateComplete =
+    !certificateSelected || certificateUploaded
+
+  const documentsReady =
+    identityUploaded && certificateComplete
+
+  const identityFileName =
+    pendingWorkerDocuments.uploaded.identityDocument?.originalFileName ||
+    pendingWorkerDocuments.uploaded.identityDocument?.fileName ||
+    pendingWorkerDocuments.identityFile?.name ||
+    'No identity document selected'
+
+  const certificateFileName =
+    pendingWorkerDocuments.uploaded.certificate?.originalFileName ||
+    pendingWorkerDocuments.uploaded.certificate?.fileName ||
+    pendingWorkerDocuments.certificateFile?.name ||
+    'No certificate selected'
+
+  // ============================================
+  // RECOVERING SERVER DRAFT LOADING VIEW
+  // ============================================
+
+  if (recoveringDraft) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-[#F4F7F6] p-6">
+        <div className="text-center">
+          <div className="mx-auto h-10 w-10 animate-spin rounded-full border-4 border-[#D5E6E1] border-t-[#176B63]" />
+          <p className="mt-4 text-sm font-medium text-[#425653]">
+            Recovering your saved application draft…
+          </p>
+        </div>
+      </main>
+    )
+  }
+
+  // ============================================
+  // SAVED APPLICATION / SUBMISSION SUCCESS VIEW
+  // ============================================
+
   if (savedApplication) {
     return (
       <div className="flex min-h-screen flex-col bg-[#F4F7F6] text-[#172B2A]">
         <header className="border-b border-[#E1E9E6] bg-white px-5 py-4">
-          <div className="mx-auto flex max-w-4xl items-center justify-between"><Brand /><span className="text-xs font-semibold text-[#687B77]">W10 · Review</span></div>
+          <div className="mx-auto flex max-w-4xl items-center justify-between">
+            <Brand />
+            <span className="text-xs font-semibold text-[#687B77]">
+              W10 · Review
+            </span>
+          </div>
         </header>
+
         <main className="mx-auto flex w-full max-w-2xl flex-1 items-center px-5 py-10">
           <section className="w-full rounded-xl border border-[#E1E9E6] bg-white p-6 text-center md:p-8">
-            <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-[#E5F3F0] text-[#176B63]"><CheckCircle2 size={34} /></div>
-            <h1 className="mt-5 text-2xl font-bold text-[#123B3A]">Draft saved successfully</h1>
-            <p className="mt-2 text-sm leading-6 text-[#425653]">Your worker profile has been created in WORKCRED. It is saved as a draft and has not yet been submitted for verification.</p>
+
+            <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-[#E5F3F0] text-[#176B63]">
+              <CheckCircle2 size={34} />
+            </div>
+
+            <h1 className="mt-5 text-2xl font-bold text-[#123B3A]">
+              {submittedApplication
+                ? 'Application submitted successfully'
+                : 'Draft saved successfully'}
+            </h1>
+
+            <p className="mt-2 text-sm leading-6 text-[#425653]">
+              {submittedApplication
+                ? 'Your application has been submitted to WORKCRED and is now awaiting review. Submission does not mean your identity or documents have been verified.'
+                : 'Your worker profile has been created in WORKCRED. It is saved as a draft and has not yet been submitted for review.'}
+            </p>
+
             <div className="mt-6 rounded-xl border border-[#E1E9E6] bg-[#F8FAF9] p-4 text-left">
-              <p className="text-xs font-semibold uppercase tracking-wide text-[#687B77]">Application ID</p>
-              <p className="mt-1 text-lg font-bold text-[#123B3A]">{savedApplication.applicationId}</p>
+              <p className="text-xs font-semibold uppercase tracking-wide text-[#687B77]">
+                Application ID
+              </p>
+
+              <p className="mt-1 text-lg font-bold text-[#123B3A]">
+                {savedApplication.applicationId}
+              </p>
+
               <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <div><p className="text-xs text-[#687B77]">Application</p><p className="mt-1 text-sm font-semibold">{savedApplication.applicationStatus}</p></div>
-                <div><p className="text-xs text-[#687B77]">Verification tier</p><p className="mt-1 text-sm font-semibold">{savedApplication.verificationTier}</p></div>
-                <div><p className="text-xs text-[#687B77]">WORKCRED Pass</p><p className="mt-1 text-sm font-semibold">{savedApplication.passStatus}</p></div>
+                <div>
+                  <p className="text-xs text-[#687B77]">
+                    Application
+                  </p>
+
+                  <p className="mt-1 text-sm font-semibold">
+                    {submittedApplication?.applicationStatus ||
+                      savedApplication.applicationStatus}
+                  </p>
+                </div>
+
+                <div>
+                  <p className="text-xs text-[#687B77]">
+                    Verification tier
+                  </p>
+
+                  <p className="mt-1 text-sm font-semibold">
+                    {savedApplication.verificationTier}
+                  </p>
+                </div>
+
+                <div>
+                  <p className="text-xs text-[#687B77]">
+                    WORKCRED Pass
+                  </p>
+
+                  <p className="mt-1 text-sm font-semibold">
+                    {savedApplication.passStatus}
+                  </p>
+                </div>
               </div>
             </div>
-            <p className="mt-4 rounded-lg border border-[#F0D9A6] bg-[#FFF4D6] p-3 text-left text-xs leading-5 text-[#765B2D]">No identity or certificate documents were uploaded in this step. Your selected certificate filename, if any, is not a verified document. Your WORKCRED Pass has not been issued.</p>
-          <button
-  type="button"
-  onClick={() => navigate('/worker/dashboard')}
-  className="mt-6 inline-flex min-h-11 items-center justify-center rounded-lg bg-[#176B63] px-6 text-sm font-bold text-white"
->
-  Go to My Dashboard
-</button>
+
+            {/* Document upload status */}
+            <div className="mt-4 rounded-xl border border-[#E1E9E6] bg-white p-4 text-left">
+              <h2 className="font-bold text-[#123B3A]">
+                Document upload status
+              </h2>
+
+              <div className="mt-3 space-y-3 text-sm">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="font-medium">
+                      Identity document
+                    </p>
+
+                    <p className="mt-1 break-all text-xs text-[#687B77]">
+                      {identityFileName}
+                    </p>
+                  </div>
+
+                  <span
+                    className={`shrink-0 rounded-full px-3 py-1 text-xs font-semibold ${
+                      identityUploaded
+                        ? 'bg-[#E5F3F0] text-[#176B63]'
+                        : 'bg-[#FFF4D6] text-[#765B2D]'
+                    }`}
+                  >
+                    {identityUploaded ? 'Uploaded' : 'Pending'}
+                  </span>
+                </div>
+
+                <div className="border-t border-[#E1E9E6]" />
+
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="font-medium">
+                      Supporting certificate
+                    </p>
+
+                    <p className="mt-1 break-all text-xs text-[#687B77]">
+                      {certificateFileName}
+                    </p>
+                  </div>
+
+                  <span
+                    className={`shrink-0 rounded-full px-3 py-1 text-xs font-semibold ${
+                      certificateUploaded
+                        ? 'bg-[#E5F3F0] text-[#176B63]'
+                        : 'bg-[#F1F4F3] text-[#687B77]'
+                    }`}
+                  >
+                    {certificateUploaded
+                      ? 'Uploaded'
+                      : certificateSelected
+                        ? 'Pending'
+                        : 'Optional'}
+                  </span>
+                </div>
+              </div>
+
+              <p className="mt-4 text-xs leading-5 text-[#687B77]">
+                Uploaded documents are stored securely for authorised
+                WORKCRED review. Uploading a document does not mean it
+                has been verified or approved.
+              </p>
+            </div>
+
+            {recoveredNotice && !submittedApplication && (
+              <p className="mt-4 rounded-lg border border-[#B8DDD4] bg-[#E5F3F0] p-3 text-left text-xs leading-5 text-[#123B3A]">
+                {recoveredNotice}
+              </p>
+            )}
+
+            {saveIndicator && (
+              <p className="mt-3 text-xs font-semibold text-[#176B63]">
+                {saveIndicator}
+              </p>
+            )}
+
+            {error && (
+              <p
+                role="alert"
+                className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-left text-sm text-red-700"
+              >
+                {error}
+              </p>
+            )}
+
+            {sessionExpired && (
+              <button
+                type="button"
+                onClick={() => navigate('/worker/auth')}
+                className="mt-4 inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-[#123B3A] px-6 text-sm font-bold text-white"
+              >
+                Sign in again
+              </button>
+            )}
+
+            {/* Reselect documents if missing after refresh */}
+            {!submittedApplication && !identityUploaded && !pendingWorkerDocuments.identityFile && (
+              <button
+                type="button"
+                onClick={() => navigate('/worker/documents')}
+                className="mt-4 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border border-[#176B63] bg-white px-6 text-sm font-bold text-[#176B63]"
+              >
+                Reselect identity document
+              </button>
+            )}
+
+            {/* Save updated profile fields to existing DRAFT / ACTION_NEEDED */}
+            {!submittedApplication &&
+              ['DRAFT', 'ACTION_NEEDED'].includes(savedApplication.applicationStatus) && (
+                <button
+                  type="button"
+                  disabled={updatingDraft || submitting || uploadingDocuments}
+                  onClick={handleUpdateSavedDraft}
+                  className="mt-3 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border border-[#C9D6D2] bg-white px-6 text-sm font-bold text-[#123B3A] disabled:opacity-60"
+                >
+                  {updatingDraft ? 'Saving profile updates…' : 'Sync Profile Updates to Draft'}
+                </button>
+              )}
+
+            {/* Retry upload when required */}
+            {!submittedApplication && !documentsReady && (
+              <button
+                type="button"
+                disabled={uploadingDocuments || submitting}
+                onClick={handleRetryDocumentUpload}
+                className="mt-5 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border border-[#176B63] bg-white px-6 text-sm font-bold text-[#176B63] disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {uploadingDocuments
+                  ? 'Uploading documents…'
+                  : 'Retry document upload'}
+              </button>
+            )}
+
+            {/* Submit only when mandatory uploads are complete */}
+            {!submittedApplication && (
+              <button
+                type="button"
+                disabled={
+                  submitting ||
+                  uploadingDocuments ||
+                  !documentsReady
+                }
+                onClick={handleSubmitApplication}
+                className="mt-3 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-[#176B63] px-6 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {submitting
+                  ? 'Submitting application…'
+                  : uploadingDocuments
+                    ? 'Uploading documents…'
+                    : !identityUploaded
+                      ? 'Upload identity document first'
+                      : !certificateComplete
+                        ? 'Complete certificate upload first'
+                        : 'Submit Application'}
+
+                {!submitting &&
+                  !uploadingDocuments &&
+                  documentsReady && <ArrowRight size={17} />}
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => navigate('/worker/dashboard')}
+              className="mt-3 inline-flex min-h-11 w-full items-center justify-center rounded-lg border border-[#C9D6D2] bg-white px-6 text-sm font-bold text-[#176B63]"
+            >
+              Go to My Dashboard
+            </button>
+
+            <p className="mt-4 text-xs leading-5 text-[#687B77]">
+              Your WORKCRED Pass has not been issued. Application
+              submission, document review, verification and Pass
+              issuance are separate processes.
+            </p>
           </section>
         </main>
+
         <PageFooter />
       </div>
     )
   }
 
+  // ============================================
+  // W10 APPLICATION REVIEW FORM
+  // ============================================
+
   return (
     <div className="flex min-h-screen flex-col bg-[#F4F7F6] text-[#172B2A]">
       <header className="sticky top-0 z-10 border-b border-[#E1E9E6] bg-white px-5 py-4">
         <div className="mx-auto flex max-w-4xl items-center justify-between gap-4">
-          <Link to="/worker/documents" className="rounded-lg p-2" aria-label="Back to documents"><ArrowLeft size={20} /></Link>
+          <Link
+            to="/worker/documents"
+            className="rounded-lg p-2"
+            aria-label="Back to documents"
+          >
+            <ArrowLeft size={20} />
+          </Link>
+
           <Brand />
-          <span className="text-xs font-semibold text-[#687B77]">W10 · Review</span>
+
+          <span className="text-xs font-semibold text-[#687B77]">
+            W10 · Review
+          </span>
         </div>
       </header>
+
       <main className="mx-auto w-full max-w-4xl flex-1 px-5 py-8">
         <div className="mx-auto max-w-2xl">
-          <span className="text-xs font-bold uppercase tracking-widest text-[#176B63]">W10 · Review Application</span>
-          <h1 className="mt-3 text-2xl font-bold text-[#123B3A]">Check your details before saving</h1>
-          <p className="mt-2 text-sm leading-6 text-[#425653]">Review the information collected across onboarding. Saving creates a server-side draft; it does not submit the application or verify your identity, skills or documents.</p>
+
+          <span className="text-xs font-bold uppercase tracking-widest text-[#176B63]">
+            W10 · Review Application
+          </span>
+
+          <h1 className="mt-3 text-2xl font-bold text-[#123B3A]">
+            Check your details before saving
+          </h1>
+
+          <p className="mt-2 text-sm leading-6 text-[#425653]">
+            Review the information collected across onboarding.
+            Saving creates a server-side draft. It does not submit
+            the application or verify your identity, skills or documents.
+          </p>
 
           <div className="mt-6 space-y-4">
+
+            {/* BASIC PROFILE */}
             <section className="rounded-xl border border-[#E1E9E6] bg-white p-5">
-              <div className="flex items-center justify-between"><h2 className="font-bold">Basic profile</h2><Link to="/worker/profile" className="text-sm font-semibold text-[#176B63]">Edit</Link></div>
+              <div className="flex items-center justify-between">
+                <h2 className="font-bold">Basic profile</h2>
+
+                <Link
+                  to="/worker/profile"
+                  className="text-sm font-semibold text-[#176B63]"
+                >
+                  Edit
+                </Link>
+              </div>
+
               <dl className="mt-3 grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
-                <div><dt className="text-xs text-[#687B77]">Full name</dt><dd className="mt-1 font-medium">{profile.fullName || 'Not provided'}</dd></div>
-                <div><dt className="text-xs text-[#687B77]">Year of birth</dt><dd className="mt-1 font-medium">{profile.birthYear || 'Not provided'}</dd></div>
-                <div><dt className="text-xs text-[#687B77]">Preferred language</dt><dd className="mt-1 font-medium">{{ en: 'English', te: 'Telugu', hi: 'Hindi' }[profile.preferredLanguage] || 'English'}</dd></div>
-                <div><dt className="text-xs text-[#687B77]">Work affiliation</dt><dd className="mt-1 font-medium">{profile.affiliation || 'Not provided'}</dd></div>
+                <div>
+                  <dt className="text-xs text-[#687B77]">
+                    Full name
+                  </dt>
+                  <dd className="mt-1 font-medium">
+                    {profile.fullName || 'Not provided'}
+                  </dd>
+                </div>
+
+                <div>
+                  <dt className="text-xs text-[#687B77]">
+                    Year of birth
+                  </dt>
+                  <dd className="mt-1 font-medium">
+                    {profile.birthYear || 'Not provided'}
+                  </dd>
+                </div>
+
+                <div>
+                  <dt className="text-xs text-[#687B77]">
+                    Preferred language
+                  </dt>
+                  <dd className="mt-1 font-medium">
+                    {{
+                      en: 'English',
+                      te: 'Telugu',
+                      hi: 'Hindi',
+                    }[profile.preferredLanguage] || 'English'}
+                  </dd>
+                </div>
+
+                <div>
+                  <dt className="text-xs text-[#687B77]">
+                    Work affiliation
+                  </dt>
+                  <dd className="mt-1 font-medium">
+                    {profile.affiliation || 'Not provided'}
+                  </dd>
+                </div>
               </dl>
             </section>
 
+            {/* TRADE AND SKILLS */}
             <section className="rounded-xl border border-[#E1E9E6] bg-white p-5">
-              <div className="flex items-center justify-between"><h2 className="font-bold">Trade & skills</h2><Link to="/worker/trade-skills" className="text-sm font-semibold text-[#176B63]">Edit</Link></div>
-              <p className="mt-3 text-sm font-medium">{trade.primaryTradeLabel || 'Trade not selected'}</p>
-              <div className="mt-2 flex flex-wrap gap-2">{selectedSkills.length ? selectedSkills.map((skill) => <span key={skill} className="rounded-full bg-[#E5F3F0] px-3 py-1 text-xs font-medium text-[#123B3A]">{skill}</span>) : <span className="text-sm text-[#687B77]">No skills selected</span>}</div>
+              <div className="flex items-center justify-between">
+                <h2 className="font-bold">Trade & skills</h2>
+
+                <Link
+                  to="/worker/trade-skills"
+                  className="text-sm font-semibold text-[#176B63]"
+                >
+                  Edit
+                </Link>
+              </div>
+
+              <p className="mt-3 text-sm font-medium">
+                {trade.primaryTradeLabel || 'Trade not selected'}
+              </p>
+
+              <div className="mt-2 flex flex-wrap gap-2">
+                {selectedSkills.length ? (
+                  selectedSkills.map((skill) => (
+                    <span
+                      key={skill}
+                      className="rounded-full bg-[#E5F3F0] px-3 py-1 text-xs font-medium text-[#123B3A]"
+                    >
+                      {skill}
+                    </span>
+                  ))
+                ) : (
+                  <span className="text-sm text-[#687B77]">
+                    No skills selected
+                  </span>
+                )}
+              </div>
             </section>
 
+            {/* EXPERIENCE */}
             <section className="rounded-xl border border-[#E1E9E6] bg-white p-5">
-              <div className="flex items-center justify-between"><h2 className="font-bold">Experience & certificates</h2><Link to="/worker/experience" className="text-sm font-semibold text-[#176B63]">Edit</Link></div>
+              <div className="flex items-center justify-between">
+                <h2 className="font-bold">
+                  Experience & certificates
+                </h2>
+
+                <Link
+                  to="/worker/experience"
+                  className="text-sm font-semibold text-[#176B63]"
+                >
+                  Edit
+                </Link>
+              </div>
+
               <dl className="mt-3 grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
-                <div><dt className="text-xs text-[#687B77]">Years of experience</dt><dd className="mt-1 font-medium">{experience.years !== undefined && experience.years !== '' ? `${experience.years} years` : 'Not provided'}</dd></div>
-                <div><dt className="text-xs text-[#687B77]">Certificate title</dt><dd className="mt-1 font-medium">{experience.certificateTitle || 'Not provided'}</dd></div>
-                <div className="sm:col-span-2"><dt className="text-xs text-[#687B77]">Selected certificate file</dt><dd className="mt-1 break-all font-medium">{experience.certificateFileName || 'No file selected'}</dd></div>
-                <div className="sm:col-span-2"><dt className="text-xs text-[#687B77]">Work summary</dt><dd className="mt-1 whitespace-pre-wrap font-medium">{experience.workSummary || 'Not provided'}</dd></div>
+                <div>
+                  <dt className="text-xs text-[#687B77]">
+                    Years of experience
+                  </dt>
+
+                  <dd className="mt-1 font-medium">
+                    {experience.years !== undefined &&
+                    experience.years !== ''
+                      ? `${experience.years} years`
+                      : 'Not provided'}
+                  </dd>
+                </div>
+
+                <div>
+                  <dt className="text-xs text-[#687B77]">
+                    Certificate title
+                  </dt>
+
+                  <dd className="mt-1 font-medium">
+                    {experience.certificateTitle || 'Not provided'}
+                  </dd>
+                </div>
+
+                <div className="sm:col-span-2">
+                  <dt className="text-xs text-[#687B77]">
+                    Selected certificate file
+                  </dt>
+
+                  <dd className="mt-1 break-all font-medium">
+                    {experience.certificateFileName ||
+                      'No file selected'}
+                  </dd>
+                </div>
+
+                <div className="sm:col-span-2">
+                  <dt className="text-xs text-[#687B77]">
+                    Work summary
+                  </dt>
+
+                  <dd className="mt-1 whitespace-pre-wrap font-medium">
+                    {experience.workSummary || 'Not provided'}
+                  </dd>
+                </div>
               </dl>
-              <p className="mt-3 text-xs leading-5 text-[#765B2D]">A selected file is only held in this browser session. It has not been uploaded to the server.</p>
             </section>
 
+            {/* WORKING LOCATION */}
             <section className="rounded-xl border border-[#E1E9E6] bg-white p-5">
-              <div className="flex items-center justify-between"><h2 className="font-bold">Working location</h2><Link to="/worker/location" className="text-sm font-semibold text-[#176B63]">Edit</Link></div>
+              <div className="flex items-center justify-between">
+                <h2 className="font-bold">Working location</h2>
+
+                <Link
+                  to="/worker/location"
+                  className="text-sm font-semibold text-[#176B63]"
+                >
+                  Edit
+                </Link>
+              </div>
+
               <dl className="mt-3 space-y-3 text-sm">
-                <div><dt className="text-xs text-[#687B77]">Working locality</dt><dd className="mt-1 font-medium">{location.workingLocality || 'Not provided'}</dd></div>
-                <div><dt className="text-xs text-[#687B77]">Permanent address</dt><dd className="mt-1 font-medium">{location.permanentAddress ? 'Provided · private information' : 'Not provided'}</dd></div>
+                <div>
+                  <dt className="text-xs text-[#687B77]">
+                    Working locality
+                  </dt>
+
+                  <dd className="mt-1 font-medium">
+                    {location.workingLocality || 'Not provided'}
+                  </dd>
+                </div>
+
+                <div>
+                  <dt className="text-xs text-[#687B77]">
+                    Permanent address
+                  </dt>
+
+                  <dd className="mt-1 font-medium">
+                    {location.permanentAddress
+                      ? 'Provided · private information'
+                      : 'Not provided'}
+                  </dd>
+                </div>
               </dl>
             </section>
-          </div>
 
-            {/* Identity & Supporting Documents */}
+            {/* IDENTITY AND SUPPORTING DOCUMENTS */}
             <section className="rounded-xl border border-[#E1E9E6] bg-white p-5">
 
               <div className="flex items-center justify-between">
-                <h2 className="font-bold">Identity & supporting documents</h2>
+                <h2 className="font-bold">
+                  Identity & supporting documents
+                </h2>
 
                 <Link
                   to="/worker/documents"
@@ -2667,8 +3819,15 @@ setSavedApplication(application)
                   <dt className="text-xs text-[#687B77]">
                     Identity document
                   </dt>
+
                   <dd className="mt-1 break-all font-medium">
-                    {documents.identityDocument?.fileName || 'No file selected'}
+                    {identityFileName}
+                  </dd>
+
+                  <dd className="mt-1 text-xs font-semibold">
+                    {identityUploaded
+                      ? 'Uploaded successfully'
+                      : 'Not uploaded yet'}
                   </dd>
                 </div>
 
@@ -2676,56 +3835,103 @@ setSavedApplication(application)
                   <dt className="text-xs text-[#687B77]">
                     Supporting certificate
                   </dt>
-                  <dd className="mt-1 break-all font-medium">
-                    {documents.certificate?.fileName || 'No file selected'}
-                  </dd>
-                </div>
 
-                <div>
-                  <dt className="text-xs text-[#687B77]">
-                    Document storage status
-                  </dt>
-                  <dd className="mt-1 font-medium">
-                    {documents.storageStatus === 'LOCAL_SELECTION_ONLY'
-                      ? 'Selected locally — not uploaded'
-                      : 'No document uploaded'}
+                  <dd className="mt-1 break-all font-medium">
+                    {certificateFileName}
+                  </dd>
+
+                  <dd className="mt-1 text-xs font-semibold">
+                    {certificateUploaded
+                      ? 'Uploaded successfully'
+                      : certificateSelected
+                        ? 'Selected · upload pending'
+                        : 'Optional · not selected'}
                   </dd>
                 </div>
 
               </dl>
 
-              <div className="mt-4 rounded-lg border border-[#F0D9A6] bg-[#FFF4D6] p-3">
-                <p className="text-xs leading-5 text-[#765B2D]">
-                  These filenames represent files selected in this browser only.
-                  WORKCRED has not received, stored or verified these documents.
-                  Do not select real identity documents until secure upload is
-                  implemented.
+              <div className="mt-4 rounded-lg border border-[#E1E9E6] bg-[#F8FAF9] p-3">
+                <p className="text-xs leading-5 text-[#425653]">
+                  Your selected documents will be uploaded securely
+                  after your worker profile is created. The required
+                  identity document must be uploaded before you can
+                  submit your application.
                 </p>
               </div>
 
             </section>
-
-
-          {error && <div role="alert" className="mt-5 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</div>}
-          <div className="mt-6 rounded-lg border border-[#F0D9A6] bg-[#FFF4D6] p-4 text-xs leading-5 text-[#765B2D]">Your application details and consent preferences will be saved as a draft. This does not submit your application, upload identity documents, perform verification checks, approve your application, or issue a WORKCRED Pass.</div>
-          <div className="mt-5 flex flex-col-reverse gap-3 sm:flex-row sm:justify-between">
-            <Link to="/worker/documents" className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[#E1E9E6] px-5 text-sm font-semibold">Back</Link>
-            <button type="button" disabled={saving} onClick={handleSaveDraft} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-[#176B63] px-6 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-60">{saving ? 'Saving draft…' : 'Save Draft to WORKCRED'} <ArrowRight size={17} /></button>
           </div>
+
+          {error && (
+            <div
+              role="alert"
+              className="mt-5 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700"
+            >
+              {error}
+            </div>
+          )}
+
+          <div className="mt-6 rounded-lg border border-[#F0D9A6] bg-[#FFF4D6] p-4 text-xs leading-5 text-[#765B2D]">
+            Your application details and consent preferences will be
+            saved as a draft. This does not submit your application,
+            perform verification checks, approve your application,
+            or issue a WORKCRED Pass.
+          </div>
+
+          <div className="mt-5 flex flex-col-reverse gap-3 sm:flex-row sm:justify-between">
+            <Link
+              to="/worker/documents"
+              className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[#E1E9E6] px-5 text-sm font-semibold"
+            >
+              Back
+            </Link>
+
+            <button
+              type="button"
+              disabled={saving || uploadingDocuments}
+              onClick={handleSaveDraft}
+              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-[#176B63] px-6 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {saving
+                ? 'Saving draft…'
+                : uploadingDocuments
+                  ? 'Uploading documents…'
+                  : 'Save Draft to WORKCRED'}
+
+              <ArrowRight size={17} />
+            </button>
+          </div>
+
         </div>
       </main>
+
       <PageFooter />
     </div>
   )
 }
 
+
 // ============================================
 // APPLICATION ROUTES
 // ============================================
 
+function RouteLoadingFallback() {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="flex min-h-screen items-center justify-center bg-[#F7FAF9] text-sm font-medium text-[#425653]"
+    >
+      Loading WORKCRED workspace...
+    </div>
+  )
+}
+
 function AppRoutes() {
   return (
-    <Routes>
+    <Suspense fallback={<RouteLoadingFallback />}>
+      <Routes>
       <Route path="/" element={<WelcomePage />} />
       <Route path="/worker/auth" element={<MobileOtpPage />} />
       <Route path="/worker/consent" element={<ConsentPlaceholder />} />
@@ -2738,8 +3944,32 @@ function AppRoutes() {
       <Route path="/worker/review" element={<ReviewApplicationPage />} />
       <Route path="/worker/dashboard" element={<Dashboard />} />
       <Route path="/worker/account/profile" element={<ProfessionalProfile />} />
+      <Route path="/worker/action-needed" element={<ActionNeeded />} />
+      <Route path="/worker/pass" element={<WorkcredPass />} />
+      <Route path="/worker/portfolio" element={<WorkPortfolio />} />
+      <Route path="/verify" element={<PublicVerify />} />
+      <Route path="/verify/:passId" element={<PublicVerify />} />
+      <Route path="/attest-work/:challengeToken" element={<WorkAttestation />} />
+      <Route path="/agency/login" element={<AgencyLogin />} />
+      <Route path="/agency/portal" element={<AgencyPortal />} />
+      <Route path="/verifier/login" element={<VerifierLogin />} />
+      <Route path="/verifier/portal" element={<VerifierPortal />} />
+      <Route path="/admin/login" element={<AdminLogin />} />
+      {/* Protected Admin Operations Console */}
+<Route element={<AdminProtectedRoute />}>
+  <Route path="/admin" element={<AdminLayout />}>
+    <Route index element={<Navigate to="overview" replace />} />
+    <Route path="overview" element={<AdminOverview />} />
+    <Route path="providers" element={<ProviderDirectory />} />
+    <Route path="providers/:id" element={<ProviderDetails />} />
+    <Route path="audit-logs" element={<AuditLogs />} />
+    <Route path="review-queue" element={<ReviewQueue />} />
+    <Route path="bulk-onboarding" element={<AdminBulkOnboarding />} />
+  </Route>
+</Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
+    </Suspense>
   )
 }
 
