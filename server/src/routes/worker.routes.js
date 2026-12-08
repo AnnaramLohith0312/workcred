@@ -4,6 +4,7 @@ import express from 'express'
 import {
   registerWorker,
   getMyWorkerProfile,
+  submitMyWorkerApplication,
 } from '../controllers/worker.controller.js'
 
 import {
@@ -32,6 +33,13 @@ router.get(
   '/me',
   requireWorkerAccessToken,
   getMyWorkerProfile
+)
+
+// Submit the authenticated worker's application for review.
+router.post(
+  '/me/submit',
+  requireWorkerAccessToken,
+  submitMyWorkerApplication
 )
 
 export default router

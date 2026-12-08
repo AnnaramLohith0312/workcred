@@ -15,6 +15,14 @@ import Dashboard from './pages/worker/Dashboard'
 import ProfessionalProfile from './pages/worker/ProfessionalProfile'
 import ActionNeeded from './pages/worker/ActionNeeded'
 import WorkcredPass from './pages/worker/WorkcredPass'
+import AdminLogin from './pages/admin/AdminLogin'
+import AdminLayout from './pages/admin/AdminLayout'
+import AdminOverview from './pages/admin/AdminOverview'
+import AdminProtectedRoute from './pages/admin/AdminProtectedRoute'
+import ProviderDirectory from './pages/admin/ProviderDirectory'
+import ProviderDetails from './pages/admin/ProviderDetails'
+import AuditLogs from './pages/admin/AuditLogs'
+import ReviewQueue from './pages/admin/ReviewQueue'
 
 // ============================================
 // CONFIGURATION & LOCAL STORAGE
@@ -1019,7 +1027,9 @@ function BasicProfilePage() {
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="flex flex-col gap-2">
-              <label htmlFor="birth-year" className={labelClass}>Year of birth</label>
+              <label htmlFor="birth-year" className={labelClass}>
+  Year of birth *
+</label>
               <input
                 id="birth-year"
                 type="text"
@@ -2422,6 +2432,8 @@ function ReviewApplicationPage() {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [savedApplication, setSavedApplication] = useState(null)
+  const [submitting, setSubmitting] = useState(false)
+  const [submittedApplication, setSubmittedApplication] = useState(null)
 
   const affiliationMap = {
     Independent: 'INDEPENDENT',
@@ -2464,10 +2476,17 @@ function ReviewApplicationPage() {
       setError('Enter a valid whole number of completed experience years (0–70) in Experience & Certificates.')
       return
     }
-    if (birthYearText && (!Number.isInteger(yearOfBirth) || yearOfBirth < 1940 || yearOfBirth > new Date().getFullYear() - 18)) {
-      setError('Enter a valid year of birth. The registration requires the worker to be at least 18 years old.')
-      return
-    }
+    if (
+  !birthYearText ||
+  !Number.isInteger(yearOfBirth) ||
+  yearOfBirth < 1940 ||
+  yearOfBirth > new Date().getFullYear() - 18
+) {
+  setError(
+    'Year of birth is required. Enter a valid year confirming that you are at least 18 years old.'
+  )
+  return
+}
     if (!String(location.workingLocality || '').trim()) {
       setError('Your working locality is missing. Return to Working Location and complete it.')
       return
@@ -2485,7 +2504,7 @@ if (consent.identityDocumentReview !== true) {
 
 const payload = {
   fullName,
-  ...(yearOfBirth ? { yearOfBirth } : {}),
+  yearOfBirth,
   preferredLanguage: profile.preferredLanguage || getLanguage(),
   workAffiliation,
   primaryTrade: trade.primaryTrade,
@@ -2561,6 +2580,47 @@ setSavedApplication(application)
       setSaving(false)
     }
   }
+    async function handleSubmitApplication() {
+    setError('')
+    setSubmitting(true)
+
+    try {
+      const response = await api.post('/workers/me/submit')
+      const application = response.data?.data
+
+      if (application?.applicationStatus !== 'SUBMITTED') {
+        throw new Error(
+          'The server did not confirm that your application was submitted.'
+        )
+      }
+
+      setSubmittedApplication(application)
+    } catch (requestError) {
+      const status = requestError.response?.status
+      const serverMessage = requestError.response?.data?.message
+      const details =
+        requestError.response?.data?.errors ||
+        requestError.response?.data?.details
+
+      if (status === 401) {
+        setError('Your worker session has expired. Please sign in again.')
+      } else if (status === 400 && Array.isArray(details) && details.length) {
+        setError(
+          details
+            .map((item) => item.message || item)
+            .join(' · ')
+        )
+      } else {
+        setError(
+          serverMessage ||
+          requestError.message ||
+          'Unable to submit your application. Please try again.'
+        )
+      }
+    } finally {
+      setSubmitting(false)
+    }
+  }
 
   if (savedApplication) {
     return (
@@ -2571,22 +2631,58 @@ setSavedApplication(application)
         <main className="mx-auto flex w-full max-w-2xl flex-1 items-center px-5 py-10">
           <section className="w-full rounded-xl border border-[#E1E9E6] bg-white p-6 text-center md:p-8">
             <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-[#E5F3F0] text-[#176B63]"><CheckCircle2 size={34} /></div>
-            <h1 className="mt-5 text-2xl font-bold text-[#123B3A]">Draft saved successfully</h1>
-            <p className="mt-2 text-sm leading-6 text-[#425653]">Your worker profile has been created in WORKCRED. It is saved as a draft and has not yet been submitted for verification.</p>
+            <h1 className="mt-5 text-2xl font-bold text-[#123B3A]">
+  {submittedApplication
+    ? 'Application submitted successfully'
+    : 'Draft saved successfully'}
+</h1>
+
+<p className="mt-2 text-sm leading-6 text-[#425653]">
+  {submittedApplication
+    ? 'Your application has been submitted to WORKCRED and is now awaiting review. Submission does not mean your identity or documents have been verified.'
+    : 'Your worker profile has been created in WORKCRED. It is saved as a draft and has not yet been submitted for review.'}
+</p>
             <div className="mt-6 rounded-xl border border-[#E1E9E6] bg-[#F8FAF9] p-4 text-left">
               <p className="text-xs font-semibold uppercase tracking-wide text-[#687B77]">Application ID</p>
               <p className="mt-1 text-lg font-bold text-[#123B3A]">{savedApplication.applicationId}</p>
               <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <div><p className="text-xs text-[#687B77]">Application</p><p className="mt-1 text-sm font-semibold">{savedApplication.applicationStatus}</p></div>
+              <div>
+  <p className="text-xs text-[#687B77]">Application</p>
+  <p className="mt-1 text-sm font-semibold">
+    {submittedApplication?.applicationStatus ||
+      savedApplication.applicationStatus}
+  </p>
+</div>
                 <div><p className="text-xs text-[#687B77]">Verification tier</p><p className="mt-1 text-sm font-semibold">{savedApplication.verificationTier}</p></div>
                 <div><p className="text-xs text-[#687B77]">WORKCRED Pass</p><p className="mt-1 text-sm font-semibold">{savedApplication.passStatus}</p></div>
               </div>
             </div>
             <p className="mt-4 rounded-lg border border-[#F0D9A6] bg-[#FFF4D6] p-3 text-left text-xs leading-5 text-[#765B2D]">No identity or certificate documents were uploaded in this step. Your selected certificate filename, if any, is not a verified document. Your WORKCRED Pass has not been issued.</p>
-          <button
+          {error && (
+  <p
+    role="alert"
+    className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-left text-sm text-red-700"
+  >
+    {error}
+  </p>
+)}
+
+{!submittedApplication && (
+  <button
+    type="button"
+    disabled={submitting}
+    onClick={handleSubmitApplication}
+    className="mt-6 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-[#176B63] px-6 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-60"
+  >
+    {submitting ? 'Submitting application…' : 'Submit Application'}
+    {!submitting && <ArrowRight size={17} />}
+  </button>
+)}
+
+<button
   type="button"
   onClick={() => navigate('/worker/dashboard')}
-  className="mt-6 inline-flex min-h-11 items-center justify-center rounded-lg bg-[#176B63] px-6 text-sm font-bold text-white"
+  className="mt-3 inline-flex min-h-11 w-full items-center justify-center rounded-lg border border-[#C9D6D2] bg-white px-6 text-sm font-bold text-[#176B63]"
 >
   Go to My Dashboard
 </button>
@@ -2743,6 +2839,18 @@ function AppRoutes() {
       <Route path="/worker/action-needed" element={<ActionNeeded />} />
       <Route path="*" element={<Navigate to="/" replace />} />
       <Route path="/worker/pass" element={<WorkcredPass />} />
+      <Route path="/admin/login" element={<AdminLogin />} />
+      {/* Protected Admin Operations Console */}
+<Route element={<AdminProtectedRoute />}>
+  <Route path="/admin" element={<AdminLayout />}>
+    <Route index element={<Navigate to="overview" replace />} />
+    <Route path="overview" element={<AdminOverview />} />
+    <Route path="providers" element={<ProviderDirectory />} />
+    <Route path="providers/:id" element={<ProviderDetails />} />
+    <Route path="audit-logs" element={<AuditLogs />} />
+    <Route path="review-queue" element={<ReviewQueue />} />
+  </Route>
+</Route>
     </Routes>
   )
 }

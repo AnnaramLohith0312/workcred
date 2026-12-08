@@ -1,4 +1,4 @@
-
+﻿
 import jwt from 'jsonwebtoken'
 
 const getJwtSecret = () => {
@@ -47,7 +47,27 @@ const generateWorkerAccessToken = (worker) => {
   )
 }
 
+
+// Token issued after successful Admin authentication.
+const generateAdminAccessToken = (admin) => {
+  return jwt.sign(
+    {
+      adminId: admin.id || admin._id.toString(),
+      purpose: 'ADMIN_ACCESS',
+    },
+    getJwtSecret(),
+    {
+      algorithm: 'HS256',
+      expiresIn: '1h',
+      issuer: 'workcred-api',
+      audience: 'workcred-admin-access',
+    }
+  )
+}
+
+
 export {
   generateRegistrationToken,
   generateWorkerAccessToken,
+  generateAdminAccessToken,
 }

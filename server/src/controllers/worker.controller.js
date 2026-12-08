@@ -2,6 +2,7 @@
 import {
   createWorker,
   getWorkerById,
+  submitWorkerApplication,
 } from '../services/worker.service.js'
 
 import {
@@ -62,7 +63,33 @@ const getMyWorkerProfile = async (req, res, next) => {
   }
 }
 
+// Submit the authenticated worker's application for review.
+const submitMyWorkerApplication = async (req, res, next) => {
+  try {
+    const worker = await submitWorkerApplication(
+      req.auth.workerId,
+      req.auth.mobileNumber
+    )
+
+    return res.status(200).json({
+      success: true,
+      message: 'Your application has been submitted successfully',
+      data: {
+        applicationId: worker.applicationId,
+        fullName: worker.fullName,
+        applicationStatus: worker.applicationStatus,
+        applicationSubmittedAt: worker.applicationSubmittedAt,
+        verificationTier: worker.verificationTier,
+        passStatus: worker.passStatus,
+      },
+    })
+  } catch (error) {
+    next(error)
+  }
+}
+
 export {
   registerWorker,
   getMyWorkerProfile,
+  submitMyWorkerApplication,
 }

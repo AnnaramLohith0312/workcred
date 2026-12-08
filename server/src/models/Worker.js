@@ -54,6 +54,88 @@ const workerConsentSchema = new mongoose.Schema(
 )
 
 // ============================================
+// APPLICATION STATUS HISTORY SCHEMA
+// ============================================
+
+const applicationStatusHistorySchema = new mongoose.Schema(
+  {
+    previousStatus: {
+      type: String,
+      enum: [
+        'DRAFT',
+        'SUBMITTED',
+        'AUTO_CHECKED',
+        'IN_REVIEW',
+        'ACTION_NEEDED',
+        'APPROVED',
+        'REJECTED',
+        'ESCALATED',
+        null,
+      ],
+      default: null,
+    },
+
+    newStatus: {
+      type: String,
+      enum: [
+        'DRAFT',
+        'SUBMITTED',
+        'AUTO_CHECKED',
+        'IN_REVIEW',
+        'ACTION_NEEDED',
+        'APPROVED',
+        'REJECTED',
+        'ESCALATED',
+      ],
+      required: true,
+    },
+
+    changedByType: {
+      type: String,
+      enum: ['WORKER', 'ADMIN', 'SYSTEM'],
+      required: true,
+    },
+
+    adminId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Admin',
+      default: null,
+    },
+
+    adminName: {
+      type: String,
+      default: null,
+      maxlength: 100,
+    },
+
+    adminRole: {
+      type: String,
+      enum: [
+        'SENIOR_REVIEWER',
+        'COMPLIANCE_LEAD',
+        null,
+      ],
+      default: null,
+    },
+
+    reason: {
+      type: String,
+      default: null,
+      maxlength: 1000,
+    },
+
+    changedAt: {
+      type: Date,
+      default: Date.now,
+      required: true,
+    },
+  },
+  {
+    _id: true,
+  }
+)
+
+// ============================================
 // WORKER SCHEMA
 // ============================================
 
@@ -192,6 +274,12 @@ const workerSchema = new mongoose.Schema(
     applicationSubmittedAt: {
       type: Date,
       default: null,
+    },
+
+    // Complete application status transition history
+    applicationStatusHistory: {
+      type: [applicationStatusHistorySchema],
+      default: [],
     },
 
     // ========================================
