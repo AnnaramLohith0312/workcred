@@ -266,9 +266,9 @@ function WelcomePage() {
         </div>
       )}
 
-      <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col justify-center gap-12 px-6 py-12">
-        <div className="grid grid-cols-1 items-center gap-10 lg:grid-cols-12">
-          <section className="flex flex-col gap-5 lg:col-span-7">
+      <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col justify-center gap-12 px-6 py-12">
+  <div className="grid w-full grid-cols-1 items-center gap-10 lg:grid-cols-12">
+          <section className="flex min-w-0 flex-col gap-5 lg:col-span-7">
             <span className="text-xs font-bold uppercase tracking-widest text-[#176B63]">
               Service Provider Onboarding
             </span>
@@ -304,38 +304,57 @@ function WelcomePage() {
             </div>
           </section>
 
-          <section className="flex flex-col gap-4 rounded-xl border border-[#E1E9E6] bg-white p-6">
-            <h2 className="text-xl font-semibold">Choose your language</h2>
-            <div role="radiogroup" aria-label="Preferred language" className="flex flex-col gap-3">
-              {[
-                { id: 'en', title: 'English', subtitle: 'Continue in English' },
-                { id: 'te', title: 'తెలుగు — Telugu', subtitle: 'తెలుగులో కొనసాగండి' },
-                { id: 'hi', title: 'हिन्दी / Hyderabadi — Hindi', subtitle: 'हिन्दी में आगे बढ़ें' },
-              ].map((item) => {
-                const active = language === item.id
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={active}
-                    onClick={() => changeLanguage(item.id)}
-                    className={`flex w-full items-center justify-between rounded-lg border p-4 text-left ${
-                      active ? 'border-[#176B63] bg-[#E5F3F0]' : 'border-[#E1E9E6] bg-white'
-                    }`}
-                  >
-                    <span>
-                      <span className="block font-semibold">{item.title}</span>
-                      <span className="text-sm text-[#687B77]">{item.subtitle}</span>
-                    </span>
-                    {active
-                      ? <CheckCircle2 className="text-[#176B63]" />
-                      : <Circle className="text-[#C9D6D2]" />}
-                  </button>
-                )
-              })}
-            </div>
-          </section>
+          
+<section className="flex w-full min-w-0 flex-col gap-4 rounded-xl border border-[#E1E9E6] bg-white p-6 lg:col-span-5">
+  <h2 className="text-xl font-semibold">
+    Choose your language
+  </h2>
+
+  <div
+    role="radiogroup"
+    aria-label="Preferred language"
+    className="flex w-full min-w-0 flex-col gap-3"
+  >
+    {[
+      { id: 'en', title: 'English', subtitle: 'Continue in English' },
+      { id: 'te', title: 'తెలుగు — Telugu', subtitle: 'తెలుగులో కొనసాగండి' },
+      { id: 'hi', title: 'हिन्दी / Hyderabadi — Hindi', subtitle: 'हिन्दी में आगे बढ़ें' },
+    ].map((item) => {
+      const active = language === item.id
+
+      return (
+        <button
+          key={item.id}
+          type="button"
+          role="radio"
+          aria-checked={active}
+          onClick={() => changeLanguage(item.id)}
+          className={`flex w-full min-w-0 items-center justify-between gap-3 rounded-lg border p-4 text-left ${
+            active
+              ? 'border-[#176B63] bg-[#E5F3F0]'
+              : 'border-[#E1E9E6] bg-white'
+          }`}
+        >
+          <span className="min-w-0">
+            <span className="block font-semibold">
+              {item.title}
+            </span>
+            <span className="block text-sm text-[#687B77]">
+              {item.subtitle}
+            </span>
+          </span>
+
+          {active ? (
+            <CheckCircle2 className="shrink-0 text-[#176B63]" />
+          ) : (
+            <Circle className="shrink-0 text-[#C9D6D2]" />
+          )}
+        </button>
+      )
+    })}
+  </div>
+</section>
+
         </div>
 
         <div className="flex flex-wrap justify-between gap-4 border-t border-[#E1E9E6] pt-6 text-sm text-[#687B77]">
