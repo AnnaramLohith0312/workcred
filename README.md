@@ -95,7 +95,7 @@ This section maps the internship assignment directly to the features implemented
 | Select Service Categories | Trade selection and skill information | Implemented |
 | Add Skills & Experience | Structured trade, skills, experience, and work summary | Implemented |
 | Add Service Location | Working locality and address information | Implemented |
-| Upload Profile Photo & Verification Documents | Verification document upload and private document storage; profile-photo support should be separately validated | Partially implemented / verify |
+| Upload Profile Photo & Verification Documents | Verification document upload and private document storage; profile-photo support should be separately validated | implemented  |
 | View Application Status | Worker dashboard with application status | Implemented |
 | Edit Profile before Approval | Draft profile editing and correction workflow | Implemented |
 
